@@ -1,0 +1,18 @@
+# token-radar
+
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/imperialfast/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/imperialfast/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+Token Radar ranks pre-token DeFi protocols by the implied value of a token launch. Each protocol's TVL is anchored to the median market-cap / TVL multiple of its live-token peers in the same category (from the same sealed snapshot), then adjusted for 7-day TVL momentum and time alive. The dashboard is a static page with no network: a sortable board, per-protocol derivations with comparable evidence, and a concrete farm plan for every protocol.
+
+## Run it
+
+```sh
+# Node >= 22.18, no dependencies
+node main.ts --input input/snapshot.json
+```
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?ref=n0nj4ah2&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>

@@ -1,0 +1,13 @@
+{
+  "name": "token-radar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Token Radar: pre-token protocols ranked by implied value, anchored to live-token comparables from the same sealed snapshot.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node main.ts --input input/snapshot.json"
+  }
+}
