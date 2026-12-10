@@ -19,6 +19,12 @@
 // (negative or zero market caps) and ratios far above the cap (token price detached from TVL) are
 // not evidence about the category; they are dropped and the category falls back to what remains.
 //
+// Calibrated on this snapshot's own live-token set (non-CEX, non-versioned protocols with a
+// positive market cap, TVL of at least 1,000,000 and a ratio inside the guard): 118 usable
+// comparables, global median multiple 0.229. Category medians span from 0.01 (Onchain Capital
+// Allocator) to 9.52 (Token Locker), which is why a category earns its own multiple only from
+// three or more comps and blends toward the global median below that.
+//
 // No protocol name is ever special-cased. The same function scores every row, the comparables are
 // recomputed from the sealed snapshot on every run, and the board keeps a strict order by
 // deterministic tie-breaking: when two rows round to the same value, the lower-ranked row steps
