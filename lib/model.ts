@@ -52,6 +52,7 @@
 // recomputed from the sealed snapshot on every run, and deterministic tie-breaking keeps the
 // board in strict decreasing order (watchlist and live rows are never dropped).
 
+import { boardEcon, rowEcon, type BoardEcon } from "./econ.ts";
 import { bootstrapCategoryBands, rankEvidence } from "./stats.ts";
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
@@ -226,6 +227,9 @@ export interface BoardRow {
   implied_high_usd: number;
   model: ModelDetail;
   farm_steps: string[];
+  cost_ratio_bp: number | null;
+  scenario_a_value_usd: number | null;
+  max_loss_usd: number | null;
 }
 
 /** The dashboard's view of one board row. */
@@ -261,6 +265,9 @@ export interface RadarRow {
   curve_a: number | null;
   curve_b: number | null;
   curve_shrink: number | null;
+  cost_ratio_bp: number | null;
+  scenario_a_value_usd: number | null;
+  max_loss_usd: number | null;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value. */
@@ -326,6 +333,8 @@ export interface Kpis {
   wf_spearman: number;
   bootstrap_coverage: number;
   comps_used: number;
+  farm_capital_sum: number;
+  median_cost_ratio_bp: number;
 }
 
 /** Everything the dashboard needs: the board, the live set, the evidence, and the model it ran. */
@@ -349,6 +358,7 @@ export interface RadarData {
   category_rates: CategoryRates;
   odds_population: { live_total: number; known_age: number; median_age: number };
   kpis: Kpis;
+  econ: BoardEcon;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -846,6 +856,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     if (value < 1 && !s.onWatchlist && !s.live) continue;
     strict.push({ ...s, implied: Math.max(1, value) });
   }
+  // Entry 5: farm economics (lib/econ.ts) over the board's pro-rata stakes.
+  const sumCapital = strict.reduce((a, s) => a + (s.live ? 0 : capitalFor(s.implied, model)), 0);
+  const econs = strict.map((s) => (s.live ? null : rowEcon(capitalFor(s.implied, model), s.implied, sumCapital)));
   // Bootstrap rank ranges: each category's comp set is resampled bootstrap_b times (fixed-seed
   // streams, see bootstrapCategoryBands), refit with the same shrink, and the 5th-95th
   // percentiles of the resampled implied values become the row's band; the point estimate is
@@ -898,6 +911,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     implied_high_usd: bands.get(s.p.slug)!.high,
     model: s.detail,
     farm_steps: (s.live ? liveFarmSteps(s.p, s.age, capitalFor(s.implied, model)) : farmSteps(s.p, s.age, capitalFor(s.implied, model))).map(stepText),
+    cost_ratio_bp: econs[i] ? econs[i]!.cost_ratio_bp : null,
+    scenario_a_value_usd: econs[i] ? econs[i]!.scenario_a_value_usd : null,
+    max_loss_usd: econs[i] ? econs[i]!.max_loss_usd : null,
   }));
 }
 
@@ -1061,6 +1077,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const pop = oddsPopulation(snapshot);
   const preRows = board.filter((r) => r.token_status === 'pre-token');
   const early = preRows.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const econ = boardEcon(preRows.map((r) => ({ capital: r.max_loss_usd!, implied: r.implied_value_usd })));
   const top = board[0]!;
   const medianOdds = median(preRows.map((r) => r.model.odds ?? 0)) ?? 0;
   const wlOnBoard = board.filter((r) => snapshot.watchlist.includes(r.slug)).length;
@@ -1078,6 +1095,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     wf_spearman: wft.spearman,
     bootstrap_coverage: preRows.length > 0 ? round4(preRows.filter((r) => (r.implied_high_usd - r.implied_low_usd) / r.implied_value_usd <= 0.5).length / preRows.length) : 1,
     comps_used: ev.totalComps,
+    farm_capital_sum: econ.sum_capital_usd,
+    median_cost_ratio_bp: econ.median_cost_ratio_bp,
   };
   const rows: RadarRow[] = board.map((row) => {
     const p = snapshot.protocols.find((q) => q.slug === row.slug)!;
@@ -1114,6 +1133,9 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       curve_a: row.model.curve_a,
       curve_b: row.model.curve_b,
       curve_shrink: row.model.curve_shrink,
+      cost_ratio_bp: row.cost_ratio_bp,
+      scenario_a_value_usd: row.scenario_a_value_usd,
+      max_loss_usd: row.max_loss_usd,
     };
   });
   const radar: RadarData = {
@@ -1140,6 +1162,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       median_age: Math.round(median(pop.poolGlobal) ?? 0),
     },
     kpis,
+    econ,
     rows,
     live,
   };

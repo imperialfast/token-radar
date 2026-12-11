@@ -17,7 +17,7 @@
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.5; letter-spacing: 0.01em; }
-.num, .kpi-v, .kpi-s, .fact .v, .odds-big, .cs-val, .cs-op, .cs-note, .cs-formula, .rk, .ct, .comp-more, .formula, table.evidence td, table.const-table td, .cat-sum td, .meta-item, .proto-sub, .farm-ct { font-variant-numeric: tabular-nums; }
+.num, .kpi-v, .kpi-s, .fact .v, .odds-big, .cs-val, .cs-op, .cs-note, .cs-formula, .rk, .ct, .comp-more, .formula, table.evidence td, table.const-table td, .ci, .cr, .meta-item, .proto-sub, .farm-ct { font-variant-numeric: tabular-nums; }
 
 .top { position: sticky; top: 0; z-index: 10; background: linear-gradient(180deg, #0d1119, #0b0e14); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: baseline; gap: 10px; padding: 14px 22px 8px; }
@@ -39,7 +39,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--
 .h-hint { margin: -4px 0 12px; font-size: 11.5px; color: var(--faint); }
 .empty { color: var(--faint); font-style: italic; padding: 30px 0; }
 
-.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+.kpis, .cover-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
 .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .kpi-k { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--faint); }
 .kpi-v { display: block; font-size: 22px; font-weight: 700; color: var(--text); font-family: var(--mono); margin: 4px 0 2px; }
@@ -155,11 +155,6 @@ table.const-table td.num { text-align: right; font-family: var(--mono); }
 table.const-table td:last-child { color: var(--faint); }
 .note-list { color: var(--muted); font-size: 12.5px; padding-left: 18px; margin: 8px 0 0; }
 .note-list li { margin-bottom: 5px; }
-.catsum-card { margin-top: 14px; }
-.cat-sum { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.cat-sum th { color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em; text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.cat-sum td { padding: 6px 10px; border-bottom: 1px solid #1a2030; }
-.cat-sum td.num { font-family: var(--mono); text-align: right; }
 
 .foot { border-top: 1px solid var(--line); padding: 14px 22px 22px; color: var(--faint); font-size: 11.5px; text-align: center; }
 /* entry 4: evidence cover + CI bands */
@@ -167,7 +162,6 @@ table.const-table td:last-child { color: var(--faint); }
 .cover-head { display: flex; align-items: baseline; gap: 12px; margin: 2px 0 10px; }
 .cover-head h2 { margin: 0; }
 .cover-sub { color: var(--faint); font-size: 12px; }
-.cover-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
 .ckpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .ckpi-k { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--faint); }
 .ckpi-v { display: block; font-size: 22px; font-weight: 700; color: var(--amber); font-family: var(--mono); margin: 4px 0 2px; }
@@ -177,12 +171,16 @@ table.const-table td:last-child { color: var(--faint); }
 .cover-table thead th { color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em; text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .cover-table thead th.num, .cover-table td.num { text-align: right; }
 .cover-table td { padding: 6px 10px; border-bottom: 1px solid #1a2030; }
-.ci { font-size: 10.5px; color: var(--faint); font-weight: 400; margin-top: 1px; }
+.ci, .cr { font-size: 10.5px; color: var(--faint); font-weight: 400; margin-top: 1px; }
 .ci-main { font-weight: 700; }
 .ci-band { display: block; font-size: 10.5px; color: var(--faint); font-weight: 400; }
 .glance { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
 .glance p { margin: 5px 0; font-size: 12.5px; line-height: 1.5; color: var(--text); }
 .glance b { color: var(--amber); font-weight: 600; }
+.ebar { position: relative; height: 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; margin-top: 10px; }
+.ebar-fill { position: absolute; top: 0; bottom: 0; left: 0; background: linear-gradient(90deg, var(--cyan), var(--amber)); border-radius: 4px 0 0 4px; }
+.ebar-ticks { font-size: 10px; color: var(--faint); font-family: var(--mono); margin-top: 2px; }
+.econ-card .f-mut { margin-top: 3px; }
 
 
 @media (max-width: 900px) {

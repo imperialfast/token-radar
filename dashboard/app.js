@@ -58,13 +58,14 @@
     var mid = Math.floor(s.length / 2);
     return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
   }
+  function bpTxt(bp) { return num(bp, bp >= 1 ? 2 : 3) + " bp"; }
 
   /* ---------- header / meta ---------- */
   document.getElementById("meta-asof").textContent = "as of " + D.as_of;
   document.getElementById("meta-source").textContent = D.source;
   document.getElementById("meta-counts").textContent = D.kpis.protocols_total + " protocols · " + ROWS.length + " rows · " + D.watchlist_size + " watchlist";
-  document.getElementById("meta-model").textContent = D.model_version + " · shrunk size curves + category launch rates + two holdouts + bootstrap 5–95% bands";
-  document.getElementById("foot-model").textContent = "Token Radar entry 4 — model " + D.model_version + " · implied = TVL × fitted multiple × growth × maturity × launch odds, bootstrap 5–95% bands on every row · farm capital pro-rata to implied, $10–$1,000 · single cross-section, a screening order not a price target";
+  document.getElementById("meta-model").textContent = D.model_version + " · shrunk size curves + category launch rates + two holdouts + bootstrap 5–95% bands + farm economics";
+  document.getElementById("foot-model").textContent = "Token Radar entry 5 — model " + D.model_version + " · implied = TVL × fitted multiple × growth × maturity × launch odds, bootstrap 5–95% bands on every row · farm economics: stake C, expected return f·V·C/ΣC, worst case −C · single cross-section, a screening order not a price target";
 
   /* ---------- evidence cover (top of the board, shown unfiltered) ---------- */
   function coverHtml() {
@@ -89,26 +90,26 @@
     });
     h += "</tbody></table></div>";
     h += '<div class="glance"><h3>Method at a glance</h3>' +
-      "<p><b>Value:</b> implied = TVL × fitted multiple × growth × maturity × launch odds; the multiple is the category's log-log size curve (shrunk toward the global fit while the category is thin), a 50/50 blend at 1–2 comps, or the global curve.</p>" +
-      "<p><b>Uncertainty:</b> " + m.bootstrap_b + " fixed-seed bootstrap resamples (seed " + m.bootstrap_seed + ") of each category's comps refit the curve and give every row its 5–95% band; two runs are byte-identical.</p>" +
-      "<p><b>Evidence:</b> two walk-forwards — an age split (" + pct(D.walk_forward.global.direction_hits, 0) + " direction hits) and a time split (AUC " + num(WFT.auc, 3) + " on the " + WFT.test_n + " newest comps, median multiple error " + pct(WFT.median_abs_mult_err, 1) + ").</p>" +
-      "<p><b>Farm:</b> capital pro-rata to implied — " + (m.farm_cap_fraction * 100) + "% of the value, clamped to $10–$1,000, with the hold sized to the protocol's age.</p>" +
+      "<p><b>Value:</b> implied = TVL × fitted multiple × growth × maturity × launch odds; the multiple is the category's log-log size curve (shrunk while thin), a 50/50 blend at 1–2 comps, or the global curve.</p>" +
+      "<p><b>Uncertainty:</b> " + m.bootstrap_b + " fixed-seed resamples (seed " + m.bootstrap_seed + ") refit each category's comps; the 5–95% band under every implied value. Two runs are byte-identical.</p>" +
+      "<p><b>Evidence:</b> two walk-forwards — age split (" + pct(D.walk_forward.global.direction_hits, 0) + " direction hits) and time split (AUC " + num(WFT.auc, 3) + " on " + WFT.test_n + " newest comps, median error " + pct(WFT.median_abs_mult_err, 1) + ").</p>" +
+      "<p><b>Farm economics:</b> stake C = " + (m.farm_cap_fraction * 100) + "% of implied, clamped $10–$1,000; A pays f·V·C/ΣC (f = " + pct(D.econ.f_alloc, 0) + " of mint, ΣC = " + usd(D.econ.sum_capital_usd) + " over " + D.econ.pre_rows + " pre rows); B is −C.</p>" +
       "</div></div>";
     return h;
   }
 
   /* ---------- KPI strip ---------- */
   function kpiHtml() {
-    var k = D.kpis, wf = D.walk_forward, g = D.global_fit;
+    var k = D.kpis, wf = D.walk_forward, g = D.global_fit, e = D.econ;
     return '<div class="kpis">' +
       '<div class="kpi"><span class="kpi-k">Top implied</span><span class="kpi-v">' + usd(k.top_implied) + '</span><span class="kpi-s">' + esc(k.top_name) + " · rank 1</span></div>" +
       '<div class="kpi"><span class="kpi-k">Rows accounted</span><span class="kpi-v">' + k.rows_accounted + "/" + k.protocols_total + '</span><span class="kpi-s">' + D.pre_size + " pre-token + " + D.live_size + " live</span></div>" +
       '<div class="kpi"><span class="kpi-k">Watchlist coverage</span><span class="kpi-v">' + pct(k.watchlist_coverage, 0) + '</span><span class="kpi-s">' + D.watchlist_size + "/" + D.watchlist_size + " slugs on the board</span></div>" +
       '<div class="kpi"><span class="kpi-k">Model R²</span><span class="kpi-v">' + num(k.global_r2, 3) + '</span><span class="kpi-s">global log-log · a ' + num(g.a, 2) + " · b " + num(g.b, 2) + " · n " + g.n + "</span></div>" +
-      '<div class="kpi"><span class="kpi-k">Median fitted error</span><span class="kpi-v">' + pct(WFT.median_abs_mult_err, 1) + '</span><span class="kpi-s">time split · train R² ' + num(WFT.train_r2, 3) + " · test n " + WFT.test_n + "</span></div>" +
+      '<div class="kpi"><span class="kpi-k">Farm capital Σ</span><span class="kpi-v">' + usd(e.sum_capital_usd) + '</span><span class="kpi-s">' + e.pre_rows + " pre rows · top-10 " + usd(e.sum_capital_top10_usd) + "</span></div>" +
       '<div class="kpi"><span class="kpi-k">Walk-forward MAE</span><span class="kpi-v">' + num(wf.global.mae_log, 2) + '</span><span class="kpi-s">age split · ' + pct(wf.global.direction_hits, 0) + " direction hits</span></div>" +
       '<div class="kpi"><span class="kpi-k">Median launch odds</span><span class="kpi-v">' + pct(k.median_odds, 1) + '</span><span class="kpi-s">pre-token rows · rate × decay</span></div>' +
-      '<div class="kpi"><span class="kpi-k">Launch-rate prior</span><span class="kpi-v">' + pct(RATES.median, 1) + '</span><span class="kpi-s">table median · p75 ' + pct(RATES.p75, 1) + " · " + RATES.n + " categories</span></div>" +
+      '<div class="kpi"><span class="kpi-k">Median stake ratio</span><span class="kpi-v">' + num(e.median_cost_ratio_bp, 2) + ' bp</span><span class="kpi-s">C ÷ implied · 1 bp = 0.01%</span></div>' +
       "</div>";
   }
 
@@ -162,34 +163,8 @@
     h += '<td class="num">' + ageTxt(r.age_days) + "</td>";
     h += live ? '<td class="num">—</td>' : '<td class="num mult-cell">' + num(r.category_multiple, 2) + " " + srcChip(r.multiple_source) + shrinkChip(r) + "</td>";
     h += live ? '<td class="num">—</td>' : '<td class="num odds-cell">' + pct(r.odds, 1) + priorChip(r) + (r.odds_peer_n != null ? '<span class="odds-n">n=' + r.odds_peer_n + "</span>" : "") + "</td>";
-    h += '<td class="num implied-cell">' + usd(r.implied_value_usd) + (r.implied_low_usd !== r.implied_high_usd ? '<div class="ci">' + usd(r.implied_low_usd) + "–" + usd(r.implied_high_usd) + "</div>" : "") + "</td>";
+    h += '<td class="num implied-cell">' + usd(r.implied_value_usd) + (r.implied_low_usd !== r.implied_high_usd ? '<div class="ci">' + usd(r.implied_low_usd) + "–" + usd(r.implied_high_usd) + "</div>" : "") + (r.cost_ratio_bp != null ? '<div class="cr">stake ' + bpTxt(r.cost_ratio_bp) + "</div>" : "") + "</td>";
     return h + "</tr>";
-  }
-  function catSumHtml() {
-    var pre = ROWS.filter(function (r) { return r.token_status === "pre-token"; });
-    var byCat = {};
-    pre.forEach(function (r) {
-      var c = r.category || "(uncategorised)";
-      (byCat[c] = byCat[c] || []).push(r.implied_value_usd);
-    });
-    var rows = Object.keys(byCat).map(function (c) {
-      var v = byCat[c];
-      var t = RATEMAP[c];
-      return {
-        c: c, n: v.length,
-        med: medianOf(v),
-        tot: v.reduce(function (a, b) { return a + b; }, 0),
-        rate: t ? t.rate : null, rt: t ? t.total : null, rl: t ? t.live : null
-      };
-    }).sort(function (a, b) { return b.tot - a.tot; });
-    var h = '<div class="card catsum-card"><h3>Category roll-up — pre-token rows</h3>' +
-      '<table class="evidence"><thead><tr><th>category</th><th class="num">pre-token protocols</th><th class="num">median implied</th><th class="num">total implied</th><th class="num">tokenization (live/total)</th></tr></thead><tbody>';
-    rows.slice(0, 14).forEach(function (r) {
-      h += "<tr><td>" + esc(r.c) + '</td><td class="num">' + r.n + '</td><td class="num">' + usd(r.med) + '</td><td class="num">' + usd(r.tot) + '</td><td class="num">' + (r.rate != null ? pct(r.rate, 1) + " (" + r.rl + "/" + r.rt + ")" : "—") + "</td></tr>";
-    });
-    h += "</tbody></table>" +
-      '<p class="note">Top 14 of ' + rows.length + " categories by total implied. Tokenization is the snapshot's own share of the category's protocols that already hold a live token — the input the launch odds read from.</p></div>";
-    return h;
   }
   function renderBoard() {
     var rows = filtered();
@@ -212,8 +187,7 @@
       '<th class="num" data-k="mult">Multiple</th><th class="num" data-k="odds">Launch odds</th><th class="num" data-k="implied">Implied</th>' +
       "</tr></thead><tbody>" + rows.map(rowHtml).join("") + "</tbody></table>";
     h += '<p class="note">' + rows.length + " rows · sorted by " + SORTLABEL[state.sort] + (state.dir < 0 ? " (high → low)" : "") +
-      " · multiple source: C = fitted category curve, S = shrunk fit, B = 50/50 blend, G = global curve · H = high-launch-rate category · ★ = watchlist · LIVE rows rank at observed market cap</p>";
-    h += catSumHtml();
+      " · multiple source: C = fitted category curve, S = shrunk fit, B = 50/50 blend, G = global curve · H = high-launch-rate category · ★ = watchlist · LIVE rows rank at observed market cap · band under implied = bootstrap 5–95% range</p>";
     return h;
   }
   function rerenderBoard(keepFocus) {
@@ -337,6 +311,26 @@
       });
     });
   }
+  function econCard(r) {
+    if (r.cost_ratio_bp == null) return "";
+    var e = D.econ, V = r.implied_value_usd, C = r.max_loss_usd, A = r.scenario_a_value_usd;
+    var w = Math.max(2, Math.min(100, (Math.log10(r.cost_ratio_bp) + 2) / 4 * 100));
+    var h = '<div class="card econ-card"><h3>Farm economics</h3>' +
+      '<table class="evidence"><thead><tr><th>Scenario</th><th class="num">Value</th></tr></thead><tbody>' +
+      '<tr><td><b>A · launch at ' + usd(V) + '</b><div class="f-mut">farm pool = f·V = ' + usdFull(Math.round(e.f_alloc * V)) + " · my cut = C/ΣC = " + num(C / e.sum_capital_usd * 100, 3) + "%</div></td>" +
+      '<td class="num">' + usdFull(A) + '<div class="f-mut">' + num(e.f_alloc * V / e.sum_capital_usd, 1) + "× the " + usdFull(C) + " stake</div></td></tr>" +
+      '<tr><td><b>B · no launch</b><div class="f-mut">worst case: the stake is lost</div></td><td class="num">' + "\u2212" + usdFull(C) + "</td></tr>" +
+      "</tbody></table>" +
+      '<div class="ebar"><div class="ebar-fill" style="width:' + w + '%"></div></div>' +
+      '<div class="ebar-ticks">0.01 · 0.1 · 1 · 10 · 100 bp</div>' +
+      '<div class="f-mut">stake ÷ implied = ' + bpTxt(r.cost_ratio_bp) + " (log scale)</div>" +
+      "<ul class='note-list'>" +
+      "<li>f = " + pct(e.f_alloc, 0) + " of the launch mint goes to farm participants — a fixed constant (method, card 7).</li>" +
+      "<li>Allocation ∝ capital: my cut of the farm pool = C/ΣC, ΣC = " + usdFull(e.sum_capital_usd) + " over all " + e.pre_rows + " pre-token rows.</li>" +
+      "<li>A prices the launch at mcap ≈ implied V (the row's band shows how far V can move); B is the no-launch worst case.</li>" +
+      "</ul></div>";
+    return h;
+  }
   function farmCard(r) {
     var h = '<div class="card"><h3>' + (r.token_status === "live" ? "Position plan (live token)" : "Farm plan (pre-token)") + "</h3><div class='farm'>";
     r.farm_steps.forEach(function (s, i) {
@@ -362,7 +356,7 @@
     } else {
       h += '<p class="note">No live comps in ' + esc(r.category || "this category") + " — the global curve sets the multiple.</p>";
     }
-    h += '<p class="note">Global curve: a = ' + num(D.global_fit.a, 4) + ", b = " + num(D.global_fit.b, 4) + ", R² = " + num(D.global_fit.r2, 3) + " (n = " + D.global_fit.n + "). Assigned multiple is the curve value at this protocol's own TVL; shrink w is — when the category's fit is pulled toward the global one, and rate is the category's own tokenization share.</p></div>";
+    h += '<p class="note">Global curve: a = ' + num(D.global_fit.a, 4) + ", b = " + num(D.global_fit.b, 4) + ", R² = " + num(D.global_fit.r2, 3) + " (n = " + D.global_fit.n + "). Assigned multiple = curve value at this protocol's own TVL.</p></div>";
     return h;
   }
   function oddsCard(r) {
@@ -374,14 +368,14 @@
       var ageLine = r.age_days == null ? "no listing date — age assumed " + m.unknown_age_days + "d" : "age " + r.age_days + "d (listed " + esc(r.listed_at) + ")";
       h += '<p class="odds-big">' + pct(r.odds, 1) + priorChip(r) + "</p>";
       if (r.odds_prior === "high") {
-        h += "<p>High-launch-rate category: the observed rate " + pct(r.odds_rate_obs, 1) + (t ? " (" + t.live + " of " + t.total + " protocols in " + esc(r.category) + " already launched)" : "") + " sits at or above the prior table's median (" + pct(RATES.median, 1) + "), so it is steadied toward the table's 75th percentile (" + pct(RATES.p75, 1) + ") — effective rate " + pct(r.odds_rate, 1) + ".</p>";
+        h += "<p>High-launch-rate category: observed rate " + pct(r.odds_rate_obs, 1) + (t ? " (" + t.live + "/" + t.total + " in " + esc(r.category) + " launched)" : "") + " ≥ table median " + pct(RATES.median, 1) + ", steadied toward the p75 " + pct(RATES.p75, 1) + " — effective rate " + pct(r.odds_rate, 1) + ".</p>";
       } else {
-        h += "<p>Category launch rate: " + pct(r.odds_rate, 1) + (t ? " — " + t.live + " of " + t.total + " protocols in " + esc(r.category) + " in the snapshot already hold a token" : "") + ".</p>";
+        h += "<p>Category launch rate: " + pct(r.odds_rate, 1) + (t ? " — " + t.live + "/" + t.total + " in " + esc(r.category) + " hold a token" : "") + ".</p>";
       }
       h += "<p>" + (r.odds_source === "category"
         ? "Peer pool: same category — " + r.odds_peer_n + " known-age live protocols."
-        : "Peer pool: global — " + r.odds_peer_n + " known-age live protocols (this category holds fewer than " + m.odds_min_peers + " known-age peers).") + " " + ageLine + ".</p>";
-      h += '<p class="note">odds = clamp(rate_eff × exp(−max(0, X − peer median)/' + m.odds_half_life_days + "), " + m.odds_floor + ", " + m.odds_cap + ") · population: " + D.odds_population.known_age + " of " + D.odds_population.live_total + " live protocols carry a known listing age (median " + D.odds_population.median_age + "d). The rate is the snapshot's own cross-section of the category — an estimate of how tokenized it is, not a forecast of whether this protocol will tokenize.</p>";
+        : "Peer pool: global — " + r.odds_peer_n + " (fewer than " + m.odds_min_peers + " category peers).") + " " + ageLine + ".</p>";
+      h += '<p class="note">odds = clamp(rate_eff × exp(−max(0, X − peer median)/' + m.odds_half_life_days + "), " + m.odds_floor + ", " + m.odds_cap + ") · population: " + D.odds_population.known_age + "/" + D.odds_population.live_total + " live protocols with known age (median " + D.odds_population.median_age + "d). The rate is the category's own tokenization cross-section — how tokenized it is, not a forecast for this protocol.</p>";
     }
     return h + "</div>";
   }
@@ -400,6 +394,7 @@
       (r.mcap_usd != null ? fact("Market cap", usd(r.mcap_usd)) : "") +
       fact("Value band (5–95%)", r.implied_low_usd === r.implied_high_usd ? "observed market cap" : usd(r.implied_low_usd) + " – " + usd(r.implied_high_usd)) +
       "</div></div>" +
+      econCard(r) +
       (live ? chainLive(r) : chainPre(r)) +
       farmCard(r) +
       '</div><div class="detail-side">' +
@@ -434,49 +429,57 @@
     var h = '<div class="method-grid">';
     h += '<div class="card"><h3>1 · Fitted size curve + size-tier prior</h3>' +
       '<div class="formula">log(mcap/TVL) = a + b·log(TVL) <span class="f-mut">ordinary least squares on live-token comps</span></div>' +
-      "<p>Comps are live-token protocols that are neither CEX nor versioned, with market cap &gt; 0, TVL ≥ $" + (m.comp_min_tvl / 1e6).toFixed(0) + "M and mcap/TVL inside (0, " + m.comp_ratio_cap + "] — " + D.total_comps + " protocols in this snapshot. Categories with at least " + m.category_min_comps + " comps get their own curve, clamped to [" + m.curve_floor + ", " + m.curve_cap + "]; 1–2 comps blend " + (m.blend_weight * 100) + "% global curve with " + (m.blend_weight * 100) + "% category median; none falls back to the global curve. The multiple is evaluated at the protocol's own TVL.</p>" +
-      "<p>Size-tier prior: a category with fewer than " + m.shrink_full_comps + " comps has its (a, b) pulled toward the global fit with weight w = n/" + m.shrink_full_comps + " (0.6 at 3 comps, 0.8 at 4), so a three-point fit cannot drag the curve to the edge of the clamp. " + shrunkCount + " of " + Object.keys(D.categories).length + " categories are shrunk in this snapshot (board chip S).</p>" +
-      "<p>Global fit: a = " + num(g.a, 4) + ", b = " + num(g.b, 4) + ", R² = " + num(g.r2, 3) + " (n = " + g.n + "). The negative slope — bigger protocols carry thinner mcap/TVL ratios — is the systematic part; R² stays low because the category premium is largely idiosyncratic, which is why every row shows its source chip and the evidence table below.</p></div>";
+      "<p>Comps are live-token protocols, neither CEX nor versioned, mcap &gt; 0, TVL ≥ $" + (m.comp_min_tvl / 1e6).toFixed(0) + "M, mcap/TVL ≤ " + m.comp_ratio_cap + " — " + D.total_comps + " in this snapshot. ≥" + m.category_min_comps + " comps: own curve, clamped to [" + m.curve_floor + ", " + m.curve_cap + "]; 1–2 comps: " + (m.blend_weight * 100) + "% global + " + (m.blend_weight * 100) + "% category median; none: global curve. The multiple is evaluated at the protocol's own TVL.</p>" +
+      "<p>Size-tier prior: fewer than " + m.shrink_full_comps + " comps pulls (a, b) toward the global fit with weight w = n/" + m.shrink_full_comps + " (0.6 at 3, 0.8 at 4), so a three-point fit cannot drag the curve to the clamp edge. " + shrunkCount + " of " + Object.keys(D.categories).length + " categories are shrunk here (chip S).</p>" +
+      "<p>Global fit: a = " + num(g.a, 4) + ", b = " + num(g.b, 4) + ", R² = " + num(g.r2, 3) + " (n = " + g.n + "). The negative slope — bigger protocols carry thinner mcap/TVL — is the systematic part; the category premium is largely idiosyncratic, which is why every row shows its source chip and the category table below.</p></div>";
     h += '<div class="card"><h3>2 · Launch odds — category rate × age decay</h3>' +
       '<div class="formula">odds = clamp(rate_eff × exp(−max(0, X − peer median)/' + m.odds_half_life_days + "), " + m.odds_floor + ", " + m.odds_cap + ") <span class='f-mut'>X = protocol age (assumed " + m.unknown_age_days + "d when unlisted)</span></div>" +
-      "<p>rate_eff is the snapshot's own tokenization share of the category — live(C) / total(C) over every protocol the snapshot holds in C, the complement of the category's pre-token share. The more same-category peers that already launched, the higher this category's launch rate.</p>" +
-      "<p>Empirical prior: for the table of categories holding at least " + m.rate_min_protocols + " protocols, rates at or above the table median (" + pct(RATES.median, 1) + ") are high-launch-rate by the snapshot's own statistics; those categories blend the observed rate toward the table's 75th percentile (" + pct(RATES.p75, 1) + ") with weight w = total/(total + " + m.rate_shrink_protocols + "), so a small category's 2/3 is not mistaken for a big one's 59/75. Board chip H marks them.</p>" +
-      "<p>The decay term keeps the age read: protocols already older than their peer pool's median token age are discounted. The pool is the same category's known-age live protocols when it holds " + m.odds_min_peers + " or more, otherwise the whole pool (" + op.known_age + " of " + op.live_total + " live protocols, median age " + op.median_age + "d).</p>" +
-      '<p class="note">An estimate from a single cross-section, not a causal probability: it measures how tokenized the category is and says nothing about this protocol\'s own plans.</p></div>';
+      "<p>rate_eff is the category's own tokenization share — live(C) / total(C) over every protocol the snapshot holds in C. The more peers that already launched, the higher the rate.</p>" +
+      "<p>Empirical prior: in the table of categories holding at least " + m.rate_min_protocols + " protocols, rates at or above the median (" + pct(RATES.median, 1) + ") are high-launch-rate by the snapshot's own statistics; those categories blend the observed rate toward the p75 (" + pct(RATES.p75, 1) + ") with weight w = total/(total + " + m.rate_shrink_protocols + "), so a small category's 2/3 is not mistaken for a big one's 59/75 (chip H).</p>" +
+      "<p>Decay keeps the age read: protocols older than their peer pool's median token age are discounted. Pool = the category's known-age live protocols when it holds ≥" + m.odds_min_peers + ", else the whole pool (" + op.known_age + "/" + op.live_total + ", median " + op.median_age + "d).</p>" +
+      '<p class="note">A single-cross-section estimate, not a causal probability: how tokenized the category is, nothing about this protocol\'s plans.</p></div>';
     h += '<div class="card"><h3>3 · Implied value & the board</h3>' +
       '<div class="formula">implied = TVL × multiple(TVL) × growth × maturity × odds</div>' +
-      "<p>Growth clamps the 7d TVL change to " + m.growth_floor + "…" + m.growth_cap + "% and applies it at " + (m.growth_weight * 100) + "% weight; maturity ramps " + m.maturity_floor + " → " + (m.maturity_floor + m.maturity_range) + " across " + m.maturity_days + " days. The board holds all " + D.pre_size + " pre-token protocols plus the top " + D.live_size + " live by market cap — " + ROWS.length + " rows, watchlist of " + D.watchlist_size + " always included (coverage " + pct(D.kpis.watchlist_coverage, 0) + "). Live rows rank at observed market cap so both sets share one order; equal implied values step down by $1 so the rank stays strictly decreasing.</p></div>";
+      "<p>Growth clamps the 7d TVL change to " + m.growth_floor + "…" + m.growth_cap + "% at " + (m.growth_weight * 100) + "% weight; maturity ramps " + m.maturity_floor + " → " + (m.maturity_floor + m.maturity_range) + " across " + m.maturity_days + " days. Board = all " + D.pre_size + " pre-token protocols plus the top " + D.live_size + " live by market cap — " + ROWS.length + " rows, watchlist of " + D.watchlist_size + " always in (coverage " + pct(D.kpis.watchlist_coverage, 0) + "). Live rows rank at observed market cap; equal values step down by $1 so ranks stay strictly decreasing.</p></div>";
     h += '<div class="card"><h3>4 · Walk-forward holdout — age split</h3>' +
-      "<p>Comps with a known age (n = " + wf.comps_aged + " of " + wf.comps_total + ") are split by age: the older half fits, the newer half tests — the newer protocols' multiples were unknown while the older ones already existed, so this approximates predicting the future from the past.</p>" +
+      "<p>Known-age comps (n = " + wf.comps_aged + "/" + wf.comps_total + ") split by age: the older half fits, the newer half tests — the newer protocols' multiples were unknown while the older ones already existed, a proxy for predicting the future from the past.</p>" +
       '<table class="evidence"><thead><tr><th>model</th><th>MAE (log ratio)</th><th>direction hits</th><th>test n</th></tr></thead><tbody>' +
       "<tr><td>category curves (fit half)</td><td>" + num(wf.category.mae_log, 3) + "</td><td>" + pct(wf.category.direction_hits, 1) + "</td><td>" + wf.category.n + "</td></tr>" +
       "<tr><td>global curve (fit half)</td><td>" + num(wf.global.mae_log, 3) + "</td><td>" + pct(wf.global.direction_hits, 1) + "</td><td>" + wf.global.n + "</td></tr>" +
       "</tbody></table>" +
-      "<p>Fit half: " + wf.fit_n + " comps, ages " + wf.fit_age_range[0] + "–" + wf.fit_age_range[1] + "d. Test half: " + wf.test_n + " comps, ages " + wf.test_age_range[0] + "–" + wf.test_age_range[1] + "d. Direction = prediction and actual on the same side of the fit-half median ratio (" + num(wf.median_ratio_fit, 3) + ").</p>" +
-      '<p class="note">MAE in log space is ~' + num(wf.global.mae_log, 1) + " — a big absolute error in multiples — but near " + pct(wf.global.direction_hits, 0) + " direction hits is what a ranking product needs: most holdout protocols land on the right side of the median.</p></div>";
+      "<p>Fit half: " + wf.fit_n + " comps, ages " + wf.fit_age_range[0] + "–" + wf.fit_age_range[1] + "d; test half: " + wf.test_n + ", ages " + wf.test_age_range[0] + "–" + wf.test_age_range[1] + "d. Direction = prediction and actual on the same side of the fit-half median ratio (" + num(wf.median_ratio_fit, 3) + ").</p>" +
+      '<p class="note">MAE in log space ~' + num(wf.global.mae_log, 1) + " is a big multiple error — but " + pct(wf.global.direction_hits, 0) + " direction hits is what a ranking product needs: most holdout protocols land on the right side of the median.</p></div>";
     h += '<div class="card"><h3>5 · Walk-forward holdout — time split</h3>' +
       '<div class="formula">train = earliest ' + WFT.train_n + ' of ' + WFT.comps_total + ' listed comps · test = the rest <span class="f-mut">split by listed_at, not by age</span></div>' +
-      "<p>Comps carrying a listing date are cut on time: the earliest quarter (" + WFT.train_n + ", listed " + WFT.train_range[0] + " – " + WFT.train_range[1] + ") trains a global log-log curve — a = " + num(WFT.train_a, 4) + ", b = " + num(WFT.train_b, 4) + ", train R² = " + num(WFT.train_r2, 3) + " — and the later " + WFT.test_n + " (listed " + WFT.test_range[0] + " – " + WFT.test_range[1] + ") test it, protocols that had not listed when the train window closed.</p>" +
-      "<p>Median absolute multiple error on the test set: " + pct(WFT.median_abs_mult_err, 1) + " — the typical miss when the curve learned from the oldest quarter is applied to the rest.</p>" +
-      "<p>Ranking evidence: the train-fit curve's predicted mcap/TVL against the realized ratio, over all " + (WFT.test_n * (WFT.test_n - 1) / 2) + " test pairs — AUC (pairwise concordance) " + num(WFT.auc, 3) + ", Spearman \u03c1 " + num(WFT.spearman, 2) + ". AUC 1 = the fitted order of the ratios is the realized order; 0.5 = no better than chance. With the age split beside it, the reader sees the honest size of the error from two different cuts of the same data.</p></div>";
+      "<p>Listing-dated comps cut on time: the earliest quarter (" + WFT.train_n + ", " + WFT.train_range[0] + " – " + WFT.train_range[1] + ") trains a global log-log curve — a = " + num(WFT.train_a, 4) + ", b = " + num(WFT.train_b, 4) + ", train R² = " + num(WFT.train_r2, 3) + " — and the later " + WFT.test_n + " (" + WFT.test_range[0] + " – " + WFT.test_range[1] + ") test it: protocols that had not listed when the train window closed.</p>" +
+      "<p>Median absolute multiple error on the test set: " + pct(WFT.median_abs_mult_err, 1) + " — the typical miss when the oldest-quarter curve is applied to the rest.</p>" +
+      "<p>Ranking evidence over all " + (WFT.test_n * (WFT.test_n - 1) / 2) + " test pairs — AUC (pairwise concordance) " + num(WFT.auc, 3) + ", Spearman \u03c1 " + num(WFT.spearman, 2) + ". AUC 1 = the fitted ratio order is the realized order; 0.5 = chance. With the age split beside it, the reader sees the honest size of the error from two cuts of the same data.</p></div>";
     h += '<div class="card"><h3>6 · Bootstrap rank ranges</h3>' +
       '<div class="formula">' + m.bootstrap_b + ' resamples per category · seed ' + m.bootstrap_seed + ' · 5th–95th percentiles <span class="f-mut">fixed-seed PRNG — byte-identical across runs</span></div>' +
-      "<p>For every category that supplies a fitted curve or a blend median, the model resamples its comp multiset with replacement " + m.bootstrap_b + " times from a fixed-seed stream (seed " + m.bootstrap_seed + ", one fresh stream per category), refits the log-log curve on each resample with the same size-tier shrink, and evaluates it at the protocol's own TVL. The 5th and 95th percentiles of the resulting implied values are the row's band, shown under the implied value in the board table and on the evidence cover. Categories that fall back to the global curve carry no resampled evidence, so their rows show a point value only.</p>" +
-      "<p>The point estimate stays the full-set fit; the band is the model's own read on how much that fit could move if it had been handed a different sample of comps. The bootstrap coverage KPI is the share of pre-token rows whose band spans at most half of the implied value. Two runs of the board on the same snapshot are byte-identical, so the bands are reproducible evidence, not noise.</p></div>";
-    h += '<div class="card"><h3>7 · Empirical launch-rate prior</h3>' +
-      "<p>Every category holding at least " + RATES.min_protocols + " protocols contributes one row: its tokenization rate, live/total, computed from the snapshot on every run. The median (" + pct(RATES.median, 1) + ") and the 75th percentile (" + pct(RATES.p75, 1) + ") of those " + RATES.n + " rates are the table's priors; no category name is hard-coded — a future snapshot re-derives the whole table.</p>" +
+      "<p>For every category supplying a fitted curve or a blend median, the comp multiset is resampled with replacement " + m.bootstrap_b + " times from a fixed-seed stream (one fresh stream per category), refit with the same size-tier shrink, and evaluated at the protocol's own TVL. The 5th–95th percentiles of the implied values are the row's band, shown under the implied value in the board table and on the cover. Categories on the global curve carry no resampled evidence — point value only.</p>" +
+      "<p>The point estimate stays the full-set fit; the band is how much that fit could move on a different sample of comps. Bootstrap coverage = share of pre-token rows whose band spans at most half of the implied value. Two runs are byte-identical: the bands are reproducible evidence, not noise.</p></div>";
+    h += '<div class="card"><h3>7 · Farm economics — expected return</h3>' +
+      '<div class="formula">C = clamp(round(V × ' + (m.farm_cap_fraction * 100) + '%), $' + m.farm_cap_floor + ', $' + m.farm_cap_ceiling.toLocaleString("en-US") + ')<br>cost ratio = C ÷ V (bp) · A = f·V·C/ΣC · B = −C</div>' +
+      "<p>Board aggregates over the pre rows, recomputed every run: ΣC = " + usdFull(D.econ.sum_capital_usd) + " over " + D.econ.pre_rows + " rows, top-10 ΣC = " + usdFull(D.econ.sum_capital_top10_usd) + ", median cost ratio " + num(D.econ.median_cost_ratio_bp, 2) + " bp. Each row's detail page runs the two scenarios against its own C and V.</p>" +
+      "<ul class='note-list'>" +
+      "<li><b>f = " + pct(D.econ.f_alloc, 0) + "</b> of the launch mint is paid to farm participants — scenario A's only free constant.</li>" +
+      "<li><b>Pro-rata allocation:</b> a position's cut of the farm pool is C/ΣC, so per dollar staked, A is worth f·V/ΣC — higher for higher-implied rows.</li>" +
+      "<li><b>Scenario A</b> prices the launch at mcap ≈ implied V (the bootstrap band shows how far that moves); <b>scenario B</b> is the no-launch worst case: the stake is lost.</li>" +
+      "</ul></div>";
+    h += '<div class="card"><h3>8 · Empirical launch-rate prior</h3>' +
+      "<p>Every category holding ≥" + RATES.min_protocols + " protocols contributes one row: tokenization rate, live/total, recomputed from the snapshot each run. The median (" + pct(RATES.median, 1) + ") and p75 (" + pct(RATES.p75, 1) + ") of the " + RATES.n + " rates are the table's priors; no category name is hard-coded — a future snapshot re-derives the whole table.</p>" +
       '<table class="evidence"><thead><tr><th>category</th><th class="num">total</th><th class="num">live</th><th class="num">rate</th><th>prior</th></tr></thead><tbody>' +
       RATES.table.slice(0, 12).map(function (t) {
         return "<tr><td>" + esc(t.name) + '</td><td class="num">' + t.total + '</td><td class="num">' + t.live + '</td><td class="num">' + pct(t.rate, 1) + '</td><td>' + (t.rate >= RATES.median ? 'high · ' + pct(RATES.p75, 1) : "—") + "</td></tr>";
       }).join("") +
-      '</tbody></table><p class="note">Top 12 of ' + RATES.n + " by rate; rows at or above the table median get the high-launch-rate prior in the odds.</p></div>";
-    h += '<div class="card full"><h3>8 · Category evidence</h3><table class="evidence wide"><thead><tr><th>category</th><th>comps</th><th>a</th><th>b</th><th>R²</th><th>shrink w</th><th>median multiple</th><th>assigned multiple</th><th>launch rate</th><th>source</th></tr></thead><tbody>';
+      '</tbody></table><p class="note">Top 12 of ' + RATES.n + " by rate; rows at or above the median get the high-launch-rate prior.</p></div>";
+    h += '<div class="card full"><h3>9 · Category evidence</h3><table class="evidence wide"><thead><tr><th>category</th><th>comps</th><th>a</th><th>b</th><th>R²</th><th>shrink w</th><th>median multiple</th><th>assigned multiple</th><th>launch rate</th><th>source</th></tr></thead><tbody>';
     Object.keys(D.categories).sort().forEach(function (name) {
       var c = D.categories[name];
       h += "<tr><td>" + esc(name) + "</td><td>" + c.comps + "</td><td>" + num(c.a, 3) + "</td><td>" + num(c.b, 3) + "</td><td>" + num(c.r2, 3) + "</td><td>" + num(c.shrink_weight, 2) + "</td><td>" + num(c.median_multiple, 3) + "</td><td>" + num(c.assigned_multiple, 3) + "</td><td>" + pct(c.launch_rate_eff, 1) + "</td><td>" + srcBadge(c.source) + "</td></tr>";
     });
-    h += "</tbody></table><p class='note'>a, b, R² show — when a category has fewer than 2 comps or a degenerate fit; shrink w shows the size-tier prior's weight; launch rate is the effective rate the odds read. Assigned multiple = curve (or blend) value at the category median comp TVL.</p></div>";
-    h += '<div class="card full"><h3>9 · Constants</h3><table class="const-table">';
+    h += "</tbody></table><p class='note'>a, b, R² show — for &lt;2 comps or a degenerate fit; shrink w = size-tier prior's weight; launch rate = the effective rate the odds read; assigned multiple = curve (or blend) at the category median comp TVL.</p></div>";
+    h += '<div class="card full"><h3>10 · Constants</h3><table class="const-table">';
     [
       ["comp_min_tvl", usd(m.comp_min_tvl), "minimum comp TVL"],
       ["comp_ratio_cap", m.comp_ratio_cap, "maximum comp mcap/TVL ratio"],
@@ -504,12 +507,13 @@
       ["bootstrap_high_q", m.bootstrap_high_q, "upper quantile of the implied-value band"],
       ["farm_cap_fraction", (m.farm_cap_fraction * 100) + "% of implied", "farm capital, pro-rata to the row's implied value"],
       ["farm_cap_floor", "$" + m.farm_cap_floor, "farm capital clamp, downside"],
-      ["farm_cap_ceiling", "$" + m.farm_cap_ceiling, "farm capital clamp, upside"]
+      ["farm_cap_ceiling", "$" + m.farm_cap_ceiling, "farm capital clamp, upside"],
+      ["F_ALLOC (econ)", pct(D.econ.f_alloc, 0) + " of mint", "share of the launch mint paid to farm participants — scenario A's only free constant"]
     ].forEach(function (row) { h += "<tr><td>" + row[0] + '</td><td class="num">' + row[1] + "</td><td>" + row[2] + "</td></tr>"; });
     h += "</table></div>";
-    h += '<div class="card full"><h3>10 · Limitations</h3><ul class="note-list">' +
-      "<li>Single cross-section (" + D.as_of + "): the launch rate is how tokenized each category is in this snapshot, not a causal probability for one protocol; the walk-forwards are age and listing-date proxies, not true point-in-time data.</li>" +
-      "<li>Low R² means most of the multiple is protocol-specific; the fitted part is the size effect only, and the shrinkage keeps small categories honest but cannot create signal that is not there.</li>" +
+    h += '<div class="card full"><h3>11 · Limitations</h3><ul class="note-list">' +
+      "<li>Single cross-section (" + D.as_of + "): the launch rate measures category tokenization in this snapshot, not a causal probability for one protocol; the walk-forwards are age and listing-date proxies, not true point-in-time data.</li>" +
+      "<li>Low R²: most of the multiple is protocol-specific; the fitted part is the size effect only — shrinkage keeps small categories honest but cannot create signal that is not there.</li>" +
       "<li>Comps exclude CEX and versioned names; thin categories fall back to blend or global curves.</li>" +
       "<li>TVL and the 7d change come from one source as of the snapshot; a stale TVL moves implied directly.</li>" +
       "<li>Implied is a screening order for farm capital, not a price target.</li>" +
