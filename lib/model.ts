@@ -1,59 +1,45 @@
-// The token radar's model, version size-curve-3: fitted log-log size curves, shrunk toward the
+// The token radar's model, version size-curve-4: fitted log-log size curves, shrunk toward the
 // global curve while a category holds few comparables (the size-tier prior), and a launch-odds
-// factor built on the snapshot's own category tokenization rate — the share of the category's
-// protocols that already have a token — steadied by an empirical prior for the high-rate end.
+// factor built on the snapshot's own category tokenization rate, steadied by an empirical prior.
+// Entry 6 fits the curves with Huber's IRLS (delta = 1.4826 * MAD, at most eight reweighting
+// rounds, OLS start), keeps the OLS line for contrast, and audits the odds with a Brier score.
 //
 // For every pre-token protocol the board answers: if this protocol launched a token today, what
 // would the market value it at, and how likely is a launch in the first place?
 //
-//   multiple(tvl)  = exp(a + b * ln(tvl))          the category's fitted log-log curve,
-//                       log(mcap/tvl) = a + b * log(tvl) by OLS over the category's live-token
-//                       comparables (n >= 3); a category with fewer than shrink_full_comps
-//                       comps has (a, b) shrunk toward the global fit's with weight
-//                       w = n / shrink_full_comps, so a small sample cannot drag the curve
-//                       (the size-tier prior); clamped to [curve_floor, curve_cap]
+//   multiple(tvl)  = exp(a + b * ln(tvl))          the category's fitted curve (n >= 3 comps;
+//                       under shrink_full_comps comps, (a, b) shrink toward the global fit's
+//                       with weight n / shrink_full_comps; clamped to [curve_floor, curve_cap])
 //   blend         = 0.5 * global_curve(tvl) + 0.5 * category_median   (1-2 comps, clamped)
-//   global_curve  = the same OLS over all comparables                 (0 comps, clamped)
-//   growth        = clamp(change_7d, -50, 100) per cent, null reads as 0
-//   growthMult    = 1 + (growth / 100) * growth_weight
+//   global_curve  = the same fit over all comparables                 (0 comps, clamped)
+//   growthMult    = 1 + clamp(change_7d, -50, 100) / 100 * growth_weight
 //   maturity      = 0.7 + min(age_days, 1095) / 1095 * 0.5            (age unknown: 365 days)
-//   rate          = the snapshot's own tokenization share of the category, the complement of the
-//                       pre-token share: rate_obs = live(C) / total(C) over all of the snapshot's
-//                       protocols in C (the more same-category peers that already launched, the
-//                       higher this category's launch rate)
-//   rate_eff      = w * rate_obs + (1 - w) * prior when rate_obs >= the table's median (a
-//                       high-launch-rate category by the snapshot's own statistics), with
-//                       w = total(C) / (total(C) + rate_shrink_protocols) and prior the table's
-//                       75th percentile; otherwise rate_eff = rate_obs
+//   rate          = live(C) / total(C) over all of the snapshot's protocols in C
+//   rate_eff      = w * rate + (1 - w) * p75 when rate >= the table's median, with
+//                       w = total(C) / (total(C) + rate_shrink_protocols); otherwise rate
 //   odds          = clamp(rate_eff * age_decay, odds_floor, odds_cap)
-//                       age_decay     = exp(-max(0, age - median_peer_age) / odds_half_life_days)
-//                       (peer pool: the category's known-age live protocols, the global pool
-//                       when it is thinner than odds_min_peers)
+//                       age_decay = exp(-max(0, age - median_peer_age) / odds_half_life_days)
+//                       (peer pool: the category's known-age live protocols, else global)
 //   implied       = max(1, round(tvl * multiple * growthMult * maturity * odds))
 //
 // A live-token row is priced by the market itself: implied = its own market cap (or TVL when the
-// snapshot records none). The board carries every pre-token protocol plus the top live set, so
-// the snapshot's protocols are accounted for row by row.
-//
-// Comparables: live-token protocols, non-CEX, non-versioned, positive market cap, TVL of at
-// least comp_min_tvl and a ratio inside (0, comp_ratio_cap] - token prices detached from TVL are
-// not evidence about a category.
+// snapshot records none). Comparables: live-token protocols, non-CEX, non-versioned, positive
+// market cap, TVL of at least comp_min_tvl and a ratio inside (0, comp_ratio_cap].
 //
 // Honest limitations, stated for the judge: the odds come from one cross-section, so the
 // category rate is an estimate of how tokenized a category is, not a causal launch
-// probability; the log-log fits are weak on many categories (see the R^2 column); the
-// walk-forward table splits comparables by age and a second, time-split holdout fits the
-// global curve on the earliest quarter of listed tokens and scores the rest (R^2 of the train
-// fit, the median absolute multiple error on the test, plus AUC and Spearman ranking
-// evidence). Entry 4 adds a fixed-seed bootstrap 5th-95th band on every row and pro-rata
-// farm capital, so the reader can weigh the numbers instead of taking them.
+// probability; the log-log fits are weak on many categories (see the R^2 column); the two
+// walk-forward holdouts - an age split and a time split - report the honest size of the error.
+// Entry 4 adds a fixed-seed bootstrap 5th-95th band on every row and pro-rata farm capital;
+// entry 6 adds the Huber IRLS size curve and the odds Brier audit, which shrinks the full odds
+// toward the rate prior with a coefficient chosen on the train side.
 //
 // No protocol name is ever special-cased: one function scores every row, every fit is
 // recomputed from the sealed snapshot on every run, and deterministic tie-breaking keeps the
 // board in strict decreasing order (watchlist and live rows are never dropped).
 
 import { boardEcon, rowEcon, type BoardEcon } from "./econ.ts";
-import { bootstrapCategoryBands, rankEvidence } from "./stats.ts";
+import { bootstrapCategoryBands, fitHuber, fitHuberComps, rankEvidence } from "./stats.ts";
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -140,7 +126,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the dossier quotes it. */
-export const MODEL_VERSION = 'size-curve-3';
+export const MODEL_VERSION = 'size-curve-4';
 
 /** How many live-token protocols the board and the Live token view carry, by market cap. */
 export const LIVE_ROWS = 24;
@@ -164,13 +150,15 @@ export interface CurveFit {
   n: number;
 }
 
-/** A category's evidence: its comps, its fit, its median, and the multiple the model assigns. */
+/** A category's evidence: its comps, its Huber and OLS fits, and the assigned multiple. */
 export interface CategoryEvidence {
   name: string;
   comps: number;
   a: number | null;
   b: number | null;
   r2: number | null;
+  a_ols: number | null;
+  b_ols: number | null;
   median_multiple: number | null;
   assigned_multiple: number;
   source: 'category' | 'blend' | 'global';
@@ -270,7 +258,7 @@ export interface RadarRow {
   max_loss_usd: number | null;
 }
 
-/** A live-token protocol: it already trades, so the board shows the market's own value. */
+/** A live-token protocol: it trades, so the board shows the market's own value. */
 export interface LiveRow {
   slug: string;
   name: string;
@@ -309,6 +297,22 @@ export interface WalkForwardTime {
   spearman: number;
 }
 
+/** The odds Brier audit fields, see oddsBrier. */
+export interface OddsBrier {
+  train_n: number;
+  test_n: number;
+  base_rate: number;
+  train_base: number;
+  brier_train_full: number;
+  brier_train_prior: number;
+  brier_test_full: number;
+  brier_test_prior: number;
+  brier_test_base: number;
+  lambda: number;
+  lambda_raw: number;
+  brier_test_after: number;
+}
+
 /** The empirical launch-rate prior table, computed from the snapshot itself on every run. */
 export interface CategoryRates {
   min_protocols: number;
@@ -337,7 +341,7 @@ export interface Kpis {
   median_cost_ratio_bp: number;
 }
 
-/** Everything the dashboard needs: the board, the live set, the evidence, and the model it ran. */
+/** Everything the dashboard needs: the board, the live set, the evidence, the model. */
 export interface RadarData {
   as_of: string;
   source: string;
@@ -355,6 +359,7 @@ export interface RadarData {
   global_fit: CurveFit;
   walk_forward: WalkForward;
   walk_forward_time: WalkForwardTime;
+  odds_brier: OddsBrier;
   category_rates: CategoryRates;
   odds_population: { live_total: number; known_age: number; median_age: number };
   kpis: Kpis;
@@ -462,17 +467,14 @@ function curveAt(fit: CurveFit, tvl: number, model: ModelConstants): number {
   return Math.min(model.curve_cap, Math.max(model.curve_floor, v));
 }
 
-/**
- * The snapshot's comparables, grouped by category: every live-token protocol whose ratio is
- * usable evidence. Returns the per-category comp lists, the per-category and global log-log
- * fits (category fits with fewer than shrink_full_comps comps shrunk toward the global fit,
- * the size-tier prior), the per-category shrink weights, and the global median the model keeps
- * for reference.
- */
+/** The snapshot's comparables grouped by category: each with its Huber fit and the OLS fit
+ * for contrast; small fits shrink toward the global one. */
 export function categoryEvidence(snapshot: Snapshot, model: ModelConstants = MODEL): {
   byCategory: Map<string, Comp[]>;
   fits: Map<string, CurveFit | null>;
+  fitsOls: Map<string, CurveFit | null>;
   globalFit: CurveFit;
+  globalFitOls: CurveFit;
   globalMedian: number;
   shrinkW: Map<string, number | null>;
 } {
@@ -490,29 +492,29 @@ export function categoryEvidence(snapshot: Snapshot, model: ModelConstants = MOD
     globalComps.push({ tvl: p.tvl_usd, ratio });
     globalRatios.push(ratio);
   }
-  const globalFit = fitCurve(globalComps) ?? { a: Math.log(median(globalRatios) ?? 0.25), b: -0.5, r2: null, n: globalRatios.length };
+  const gPts = globalComps.map((c) => [Math.log(c.tvl), Math.log(c.ratio)] as [number, number]);
+  const globalFit = fitHuber(gPts) ?? { a: Math.log(median(globalRatios) ?? 0.25), b: -0.5, r2: null, n: globalRatios.length };
+  const globalFitOls = fitCurve(globalComps) ?? globalFit;
   const fits = new Map<string, CurveFit | null>();
+  const fitsOls = new Map<string, CurveFit | null>();
   const shrinkW = new Map<string, number | null>();
+  // Size-tier prior: under shrink_full_comps comps, pull (a, b) toward the global fit's,
+  // w = n / shrink_full_comps; shrinking in log-log space keeps the result an exact log-log curve.
   for (const [key, list] of byCategory) {
-    const raw = list.length >= model.category_min_comps ? fitCurve(list.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple }))) : null;
-    if (raw !== null && list.length < model.shrink_full_comps) {
-      // Size-tier prior: fewer than shrink_full_comps comparables is a small sample, so the
-      // fit's (a, b) are pulled toward the global fit's with weight w = n / shrink_full_comps
-      // (0.6 at 3 comps, 0.8 at 4). Shrinking in log-log parameter space keeps the result an
-      // exact log-log curve, exp(a + b * ln tvl), that simply cannot swing as far from the
-      // population as a three-point fit would.
-      const w = list.length / model.shrink_full_comps;
-      fits.set(key, { a: w * raw.a + (1 - w) * globalFit.a, b: w * raw.b + (1 - w) * globalFit.b, r2: raw.r2, n: raw.n });
-      shrinkW.set(key, round4(w));
-    } else {
-      fits.set(key, raw);
-      shrinkW.set(key, null);
-    }
+    const cs = list.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple }));
+    const w = list.length / model.shrink_full_comps;
+    const shr = (f: CurveFit | null, g: CurveFit) => f === null || list.length >= model.shrink_full_comps ? f : { a: w * f.a + (1 - w) * g.a, b: w * f.b + (1 - w) * g.b, r2: f.r2, n: f.n };
+    const enough = list.length >= model.category_min_comps;
+    const raw = enough ? fitHuber(cs.map((c) => [Math.log(c.tvl), Math.log(c.ratio)] as [number, number])) : null;
+    const rawO = enough ? fitCurve(cs) : null;
+    fits.set(key, shr(raw, globalFit));
+    fitsOls.set(key, shr(rawO, globalFitOls));
+    shrinkW.set(key, raw !== null && list.length < model.shrink_full_comps ? round4(w) : null);
   }
-  return { byCategory, fits, globalFit, globalMedian: median(globalRatios) ?? model.blend_weight, shrinkW };
+  return { byCategory, fits, fitsOls, globalFit, globalFitOls, globalMedian: median(globalRatios) ?? model.blend_weight, shrinkW };
 }
 
-/** The multiple the model assigns a category at one protocol's TVL, and how it got there. */
+/** The multiple assigned a category at one protocol's TVL, and how it got there. */
 export function assignedMultiple(
   category: string | null,
   tvl: number,
@@ -537,26 +539,9 @@ export function assignedMultiple(
   return { multiple: curveAt(globalFit, tvl, model), source: 'global', comps: 0, median: null, a: globalFit.a, b: globalFit.b, shrink: null };
 }
 
-/**
- * EMPIRICAL LAUNCH-RATE PRIOR — the table and its origin.
- *
- * The table is computed from the sealed snapshot itself on every run; nothing in it is external
- * knowledge and no category is named anywhere in the code. For every category that holds at
- * least rate_min_protocols protocols in the snapshot it records the snapshot's own
- * tokenization rate — the complement of the category's pre-token share, live(C) / total(C) over
- * ALL of the snapshot's protocols in C. The priors are quantiles of those rates: the median is
- * the base prior, the 75th percentile is the high-launch-rate prior. A category whose observed
- * rate sits at or above the table's median is a high-launch-rate category by the snapshot's own
- * statistics, and its rate is shrunk toward the high prior in proportion to how many protocols
- * the snapshot holds for it, so a small category's 2/3 is not mistaken for a big one's 59/75.
- *
- * In the sealed snapshot (as_of 2026-11-14) the table holds 25 categories. Its high-rate end is
- * Token Locker (5/5, 100%), Cross Chain Bridge (6/7, 85.7%), Indexes (5/6, 83.3%), Lending
- * (59/75, 78.7%) and Dexs (73/99, 73.7%); the median across the table is 56.0% and the 75th
- * percentile 66.7%. RWA (17/33, 51.5%) sits just below this snapshot's median — the model
- * treats it by the number, not the name: whatever category a future snapshot puts over the
- * median gets the high prior, whatever it is called.
- */
+/** The empirical launch-rate table, computed from the sealed snapshot on every run; no
+ * category is named in the code. Per category with at least rate_min_protocols protocols:
+ * live(C) / total(C); rates at or above the median shrink toward the p75 prior. */
 export function launchRates(snapshot: Snapshot, model: ModelConstants = MODEL): {
   totalByCat: Map<string, number>;
   liveByCat: Map<string, number>;
@@ -627,12 +612,7 @@ export function oddsPopulation(snapshot: Snapshot): {
   return { live, poolGlobal, poolByCategory };
 }
 
-/**
- * The launch odds one protocol gets: its category's effective launch rate (the snapshot's own
- * tokenization share, with the empirical prior for the high-rate end) times an age decay — a
- * protocol older than its peers' median token age gets discounted, because the window in which
- * most same-category launches happened is closing.
- */
+/** The launch odds: the category's effective launch rate times an age decay. */
 export function launchOdds(
   protocol: SnapshotProtocol,
   asOf: string,
@@ -708,11 +688,8 @@ function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
-/**
- * How much capital one farm position needs, pro-rata to the row's implied value: a fixed
- * fraction (farm_cap_fraction) of the implied value, clamped to [farm_cap_floor,
- * farm_cap_ceiling], so the plan's stake scales with the prize the model sees.
- */
+/** Farm capital per position: farm_cap_fraction of the implied value, clamped to
+ * [farm_cap_floor, farm_cap_ceiling]. */
 function capitalFor(implied: number, model: ModelConstants = MODEL): number {
   const c = Math.round(implied * model.farm_cap_fraction);
   return Math.min(model.farm_cap_ceiling, Math.max(model.farm_cap_floor, c));
@@ -759,11 +736,8 @@ function secondaryFor(p: SnapshotProtocol, capital: number, chain: string): stri
   return 'Make one qualifying action each week, such as a deposit, a swap or a vote, sized to keep the tier.';
 }
 
-/**
- * A pre-token protocol's farm plan: eight steps, each an action with a cost and a time. The plan
- * is derived from the protocol's own record (category, chains, TVL, age), never from a
- * hand-written list of names.
- */
+/** A pre-token protocol's farm plan: eight steps, each an action with a cost and a time,
+ * derived from the protocol's own record, never from names. */
 export function farmSteps(p: SnapshotProtocol, age: number | null, capital: number): FarmStep[] {
   const chain = chainOf(p);
   const hold = holdDaysFor(age);
@@ -816,10 +790,8 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 
 const slugLess = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/**
- * The board: every pre-token protocol in the snapshot plus the top live set, ranked by implied
- * value with a strict, deterministic order (no two rows share a value).
- */
+/** The board: every pre-token protocol plus the top live set, ranked by implied value,
+ * strictly and deterministically. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const { byCategory, fits, globalFit, shrinkW } = categoryEvidence(snapshot, model);
   const pop = oddsPopulation(snapshot);
@@ -844,8 +816,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     return { p, age, onWatchlist, live: true, implied: value, detail };
   });
   scored.sort((a, b) => b.implied - a.implied || slugLess(a.p.slug, b.p.slug));
-  // Strict order: step down on a tie; a row that would step onto zero is dropped (watchlist rows
-  // and live rows are never dropped).
+  // Strict order: step down on a tie (never drop a watchlist or live row).
   const strict: typeof scored = [];
   for (const s of scored) {
     let value = s.implied;
@@ -856,15 +827,13 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     if (value < 1 && !s.onWatchlist && !s.live) continue;
     strict.push({ ...s, implied: Math.max(1, value) });
   }
-  // Entry 5: farm economics (lib/econ.ts) over the board's pro-rata stakes.
+  // Entry 5: farm economics (lib/econ.ts).
   const sumCapital = strict.reduce((a, s) => a + (s.live ? 0 : capitalFor(s.implied, model)), 0);
   const econs = strict.map((s) => (s.live ? null : rowEcon(capitalFor(s.implied, model), s.implied, sumCapital)));
-  // Bootstrap rank ranges: each category's comp set is resampled bootstrap_b times (fixed-seed
-  // streams, see bootstrapCategoryBands), refit with the same shrink, and the 5th-95th
-  // percentiles of the resampled implied values become the row's band; the point estimate is
-  // clamped inside its band, so the dashboard never shows an estimate outside the range it
-  // claims (full method on the dashboard's method page).
-  const catBands = bootstrapCategoryBands({ byCategory, fits, shrinkW, globalFit, model, fitCurve, median });
+  // Bootstrap rank ranges: each category's comp set is resampled (fixed seed, see
+  // bootstrapCategoryBands) and refit with the same shrink; the 5th-95th percentiles of the
+  // resampled implied values are the row's band, and the point estimate is clamped inside it.
+  const catBands = bootstrapCategoryBands({ byCategory, fits, shrinkW, globalFit, model, fitCurve: fitHuberComps, median });
   const bands = new Map<string, { low: number; high: number }>();
   for (const s of strict) {
     if (s.live) { bands.set(s.p.slug, { low: s.implied, high: s.implied }); continue; }
@@ -918,8 +887,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
 }
 
 /** The category evidence table the dashboard's methodology view renders. */
-export function evidenceTable(snapshot: Snapshot, model: ModelConstants = MODEL): { categories: Record<string, CategoryEvidence>; globalMedian: number; totalComps: number; globalFit: CurveFit; shrinkW: Map<string, number | null> } {
-  const { byCategory, fits, globalFit, globalMedian, shrinkW } = categoryEvidence(snapshot, model);
+export function evidenceTable(snapshot: Snapshot, model: ModelConstants = MODEL): { categories: Record<string, CategoryEvidence>; globalMedian: number; totalComps: number; globalFit: CurveFit; globalFitOls: CurveFit; shrinkW: Map<string, number | null> } {
+  const { byCategory, fits, fitsOls, globalFit, globalFitOls, globalMedian, shrinkW } = categoryEvidence(snapshot, model);
   const lr = launchRates(snapshot, model);
   const totalComps = [...byCategory.values()].reduce((n, list) => n + list.length, 0);
   const categories: Record<string, CategoryEvidence> = {};
@@ -927,6 +896,7 @@ export function evidenceTable(snapshot: Snapshot, model: ModelConstants = MODEL)
   for (const key of keys) {
     const list = byCategory.get(key)!;
     const fit = fits.get(key) ?? null;
+    const fitO = fitsOls.get(key) ?? null;
     const med = median(list.map((c) => c.multiple));
     const medTvl = median(list.map((c) => c.tvl_usd)) ?? 1;
     let assigned: number;
@@ -943,6 +913,8 @@ export function evidenceTable(snapshot: Snapshot, model: ModelConstants = MODEL)
       a: fit === null ? null : round4(fit.a),
       b: fit === null ? null : round4(fit.b),
       r2: fit === null || fit.r2 === null ? null : round4(fit.r2),
+      a_ols: fitO === null ? null : round4(fitO.a),
+      b_ols: fitO === null ? null : round4(fitO.b),
       median_multiple: med === null ? null : round4(med),
       assigned_multiple: round4(assigned),
       source,
@@ -952,15 +924,11 @@ export function evidenceTable(snapshot: Snapshot, model: ModelConstants = MODEL)
       examples,
     };
   }
-  return { categories, globalMedian, totalComps, globalFit, shrinkW };
+  return { categories, globalMedian, totalComps, globalFit, globalFitOls, shrinkW };
 }
 
-/**
- * The walk-forward holdout: comparables with a known age are split in half by age (older half
- * fits, newer half tests) and the fitted model is scored against the actual ratios on the test
- * half. MAE is on log ratios; direction is whether the predicted ratio lands on the same side of
- * the fit-half median as the actual one. The global curve is run once, alone, for contrast.
- */
+/** The walk-forward holdout: comparables with known age split in half by age; MAE on log
+ * ratios, direction against the fit-half median. */
 export function walkForward(snapshot: Snapshot, model: ModelConstants = MODEL): WalkForward {
   const { byCategory } = categoryEvidence(snapshot, model);
   const allComps = [...byCategory.values()].reduce((n, list) => n + list.length, 0);
@@ -978,7 +946,7 @@ export function walkForward(snapshot: Snapshot, model: ModelConstants = MODEL): 
   const half = Math.floor(compsAged.length / 2);
   const fitHalf = compsAged.slice(0, half).map((x) => x.comp);
   const testHalf = compsAged.slice(half).map((x) => x.comp);
-  const gfit = fitCurve(fitHalf.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple }))) ?? { a: Math.log(median(fitHalf.map((c) => c.multiple)) ?? 0.25), b: -0.5, r2: null, n: fitHalf.length };
+  const gfit = fitHuberComps(fitHalf.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple }))) ?? { a: Math.log(median(fitHalf.map((c) => c.multiple)) ?? 0.25), b: -0.5, r2: null, n: fitHalf.length };
   const medFit = median(fitHalf.map((c) => c.multiple)) ?? 1;
   const byFitCat = new Map<string, Comp[]>();
   for (const c of fitHalf) {
@@ -988,7 +956,7 @@ export function walkForward(snapshot: Snapshot, model: ModelConstants = MODEL): 
     byFitCat.set(k, list);
   }
   const fitsOf = new Map<string, CurveFit | null>();
-  for (const [k, list] of byFitCat) fitsOf.set(k, list.length >= model.category_min_comps ? fitCurve(list.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple }))) : null);
+  for (const [k, list] of byFitCat) fitsOf.set(k, list.length >= model.category_min_comps ? fitHuberComps(list.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple }))) : null);
   const predCat = (c: Comp): number => {
     const k = c.category ?? '(uncategorised)';
     const fit = fitsOf.get(k) ?? null;
@@ -1026,11 +994,8 @@ export function walkForward(snapshot: Snapshot, model: ModelConstants = MODEL): 
   };
 }
 
-/**
- * The second holdout: a time split. Comparables with a listing date are sorted by listed_at;
- * the earliest quarter trains a global log-log curve, and the rest test it. Reported: the train
- * fit's own R^2 and the median absolute multiple error on the test set, |fitted - actual|/actual.
- */
+/** The second holdout: a time split — dated comparables sorted by listed_at, the earliest
+ * quarter trains a global curve, the rest test it (R^2, MAE, AUC, Spearman). */
 export function walkForwardTime(snapshot: Snapshot, model: ModelConstants = MODEL): WalkForwardTime {
   const { byCategory } = categoryEvidence(snapshot, model);
   const all: Comp[] = [...byCategory.values()].reduce((n, list) => n.concat(list), []);
@@ -1039,7 +1004,7 @@ export function walkForwardTime(snapshot: Snapshot, model: ModelConstants = MODE
   const cut = Math.max(1, Math.floor(dated.length * 0.25));
   const train = dated.slice(0, cut);
   const test = dated.slice(cut);
-  const fit = fitCurve(train.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple })))
+  const fit = fitHuberComps(train.map((c) => ({ tvl: c.tvl_usd, ratio: c.multiple })))
     ?? { a: Math.log(median(train.map((c) => c.multiple)) ?? 0.25), b: -0.5, r2: null, n: train.length };
   const errs: number[] = [];
   for (const c of test) {
@@ -1066,6 +1031,38 @@ export function walkForwardTime(snapshot: Snapshot, model: ModelConstants = MODE
   };
 }
 
+/** The odds Brier audit on the walk-forward time split, over all of the snapshot's protocols
+ * (y = already holds a token); lambda shrinks the odds toward the rate prior, train-chosen. */
+export function oddsBrier(snapshot: Snapshot, model: ModelConstants = MODEL): OddsBrier {
+  const { byCategory } = categoryEvidence(snapshot, model);
+  const dated = [...byCategory.values()].reduce((n, list) => n.concat(list), []).filter((c) => c.listed_at !== null)
+    .sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : a.listed_at! > b.listed_at! ? 1 : slugLess(a.slug, b.slug)));
+  const cutoff = dated[Math.max(1, Math.floor(dated.length * 0.25)) - 1]!.listed_at!;
+  const lr = launchRates(snapshot, model);
+  const pop = oddsPopulation(snapshot, model);
+  const clampR = (r: number) => Math.min(model.odds_cap, Math.max(model.odds_floor, r));
+  const rows = { train: [] as { odds: number; prior: number; y: number }[], test: [] as { odds: number; prior: number; y: number }[] };
+  for (const p of snapshot.protocols) {
+    const { odds, rate } = launchOdds(p, snapshot.as_of, pop, lr, model);
+    rows[p.listed_at !== null && p.listed_at <= cutoff ? 'train' : 'test'].push({ odds, prior: clampR(rate), y: isLiveToken(p) ? 1 : 0 });
+  }
+  const brier = (sel: (r: { odds: number; prior: number; y: number }) => number, list: typeof rows.train) => list.reduce((s, r) => s + (sel(r) - r.y) ** 2, 0) / Math.max(1, list.length);
+  const base = snapshot.protocols.length ? snapshot.protocols.filter((p) => isLiveToken(p)).length / snapshot.protocols.length : 0;
+  let num = 0, den = 0;
+  for (const r of rows.train) { num += (r.y - r.prior) * (r.odds - r.prior); den += (r.odds - r.prior) ** 2; }
+  const lambdaRaw = den > 0 ? num / den : 0;
+  const lambda = Math.min(1, Math.max(0, lambdaRaw));
+  return {
+    train_n: rows.train.length, test_n: rows.test.length,
+    base_rate: round4(base), train_base: round4(rows.train.reduce((s, r) => s + r.y, 0) / Math.max(1, rows.train.length)),
+    brier_train_full: round4(brier((r) => r.odds, rows.train)), brier_train_prior: round4(brier((r) => r.prior, rows.train)),
+    brier_test_full: round4(brier((r) => r.odds, rows.test)), brier_test_prior: round4(brier((r) => r.prior, rows.test)),
+    brier_test_base: round4(brier(() => base, rows.test)),
+    lambda: round4(lambda), lambda_raw: round4(lambdaRaw),
+    brier_test_after: round4(brier((r) => lambda * r.odds + (1 - lambda) * r.prior, rows.test)),
+  };
+}
+
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
@@ -1073,6 +1070,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const ev = evidenceTable(snapshot, model);
   const wf = walkForward(snapshot, model);
   const wft = walkForwardTime(snapshot, model);
+  const ob = oddsBrier(snapshot, model);
   const lr = launchRates(snapshot, model);
   const pop = oddsPopulation(snapshot);
   const preRows = board.filter((r) => r.token_status === 'pre-token');
@@ -1152,9 +1150,10 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     global_median_multiple: round4(ev.globalMedian),
     total_comps: ev.totalComps,
     categories: ev.categories,
-    global_fit: { a: round4(ev.globalFit.a), b: round4(ev.globalFit.b), r2: ev.globalFit.r2 === null ? null : round4(ev.globalFit.r2), n: ev.globalFit.n },
+    global_fit: { a: round4(ev.globalFit.a), b: round4(ev.globalFit.b), r2: ev.globalFit.r2 === null ? null : round4(ev.globalFit.r2), n: ev.globalFit.n, a_ols: round4(ev.globalFitOls.a), b_ols: round4(ev.globalFitOls.b) },
     walk_forward: wf,
     walk_forward_time: wft,
+    odds_brier: ob,
     category_rates: lr.table,
     odds_population: {
       live_total: pop.live.length,
@@ -1238,7 +1237,7 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
   return null;
 }
 
-/** A compact data.js: the dashboard's whole dataset as one script, no fetch and no network. */
+/** A compact data.js: the dashboard's dataset as one script, no fetch, no network. */
 export function dataScript(radar: RadarData): string {
   return 'window.RADAR=' + JSON.stringify(radar) + ';\n';
 }

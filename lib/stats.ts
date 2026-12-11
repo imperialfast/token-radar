@@ -129,3 +129,56 @@ export function bootstrapCategoryBands(opts: {
   }
   return catBands;
 }
+
+/**
+ * Huber's IRLS on log-log points y = a + b*x: start at the OLS line, then up to `rounds`
+ * reweighting passes with delta = 1.4826 * MAD(residuals) and weights min(1, delta/|r|),
+ * stopping when (a, b) move less than 1e-9 or the scale degenerates (keeps the OLS line).
+ * Returns the same shape as the OLS fit; the R^2 is of the Huber line on the same points.
+ */
+export function fitHuber(pts: [number, number][], rounds = 8): { a: number; b: number; r2: number | null; n: number } | null {
+  const n = pts.length;
+  if (n < 2) return null;
+  let sx = 0, sy = 0, sxy = 0, sxx = 0;
+  for (const [x, y] of pts) { sx += x; sy += y; sxy += x * y; sxx += x * x; }
+  const den = n * sxx - sx * sx;
+  if (!Number.isFinite(den) || den === 0) return null;
+  let b = (n * sxy - sx * sy) / den;
+  let a = (sy - b * sx) / n;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  for (let it = 0; it < rounds; it++) {
+    const res = pts.map(([x, y]) => y - (a + b * x));
+    const ad = res.map((r) => Math.abs(r)).sort((x, y) => x - y);
+    const m = ad.length >> 1;
+    const mad = ad.length % 2 ? ad[m]! : (ad[m - 1]! + ad[m]!) / 2;
+    const delta = 1.4826 * mad;
+    if (!(delta > 0)) break;
+    let sw = 0, swx = 0, swy = 0, swxy = 0, swxx = 0;
+    for (let i = 0; i < n; i++) {
+      const w = Math.min(1, delta / Math.abs(res[i]!));
+      sw += w; swx += w * pts[i]![0]; swy += w * pts[i]![1]; swxy += w * pts[i]![0] * pts[i]![1]; swxx += w * pts[i]![0] * pts[i]![0];
+    }
+    const d2 = sw * swxx - swx * swx;
+    if (!Number.isFinite(d2) || Math.abs(d2) < 1e-12) break;
+    const nb = (sw * swxy - swx * swy) / d2;
+    const na = (swy - nb * swx) / sw;
+    if (!Number.isFinite(na) || !Number.isFinite(nb)) break;
+    if (Math.abs(na - a) < 1e-9 && Math.abs(nb - b) < 1e-9) { a = na; b = nb; break; }
+    a = na; b = nb;
+  }
+  const ybar = sy / n;
+  let ssr = 0, sst = 0;
+  for (const [x, y] of pts) { const yh = a + b * x; ssr += (y - yh) * (y - yh); sst += (y - ybar) * (y - ybar); }
+  return { a, b, r2: sst === 0 ? null : 1 - ssr / sst, n };
+}
+
+/** fitHuber over {tvl, ratio} comps — the shape the bootstrap resampler and the model pass. */
+export function fitHuberComps(comps: { tvl: number; ratio: number }[]) {
+  return fitHuber(comps.map((c) => [Math.log(c.tvl), Math.log(c.ratio)] as [number, number]));
+}
+
+/** The Brier score: the mean squared difference of a probability from a 0/1 outcome. */
+export function brierScore(rows: { p: number; y: number }[]): number {
+  if (rows.length === 0) return 0;
+  return rows.reduce((s, r) => s + (r.p - r.y) * (r.p - r.y), 0) / rows.length;
+}
