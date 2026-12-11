@@ -1,29 +1,31 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar — size-curve-1</title>
-<link rel="stylesheet" href="app.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Radar — size-curve-2</title>
+  <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="brand-mark">◉</span> Token Radar <span class="brand-sub">entry 2 · fitted size curves + launch odds</span></div>
-  <nav class="tabs">
-    <a class="tab" href="#board">The board</a>
-    <a class="tab" href="#live">Live tokens</a>
-    <a class="tab" href="#method">Methodology</a>
-  </nav>
-  <div class="meta-strip">
-    <span id="meta-asof"></span>
-    <span id="meta-source"></span>
-    <span id="meta-counts"></span>
-    <span id="meta-model"></span>
-  </div>
-</header>
-<main id="main"></main>
-<footer class="foot" id="foot-model"></footer>
-<script src="../data.js"></script>
-<script src="app.js"></script>
+  <header class="top">
+    <div class="brand"><span class="brand-mark">◔</span><span class="brand-name">Token Radar</span><span class="brand-sub">entry 3 · shrunk curves + launch-rate priors</span></div>
+    <nav class="tabs">
+      <a class="tab" href="#board">Board</a>
+      <a class="tab" href="#live">Live set</a>
+      <a class="tab" href="#method">Method</a>
+    </nav>
+    <div class="meta-strip">
+      <span id="meta-asof" class="meta-item"></span>
+      <span id="meta-source" class="meta-item"></span>
+      <span id="meta-counts" class="meta-item"></span>
+      <span id="meta-model" class="meta-item"></span>
+    </div>
+  </header>
+  <main id="main" class="wrap" aria-live="polite"></main>
+  <footer class="foot">
+    <span id="foot-model"></span>
+  </footer>
+  <script src="../data.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

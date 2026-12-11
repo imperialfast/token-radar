@@ -6,6 +6,10 @@
 
   var ROWS = D.rows;
   var m = D.model;
+  var WFT = D.walk_forward_time;
+  var RATES = D.category_rates;
+  var RATEMAP = {};
+  RATES.table.forEach(function (t) { RATEMAP[t.name] = t; });
   var BYSLUG = {};
   ROWS.forEach(function (r) { BYSLUG[r.slug] = r; });
   var CATSET = {};
@@ -34,35 +38,52 @@
     if (src === "blend") return '<span class="src-chip b" title="50% global curve + 50% category median">B</span>';
     return '<span class="src-chip g" title="Global curve fallback">G</span>';
   }
+  function shrinkChip(r) { return r && r.curve_shrink != null ? '<span class="src-chip s" title="Fitted curve shrunk toward the global fit (fewer than ' + m.shrink_full_comps + ' comps, w=' + r.curve_shrink + ')">S</span>' : ""; }
+  function priorChip(r) { return r && r.odds_prior === "high" ? '<span class="src-chip h" title="High-launch-rate category — rate steadied by the empirical prior">H</span>' : ""; }
   function srcBadge(src) {
     if (src === "category") return '<span class="src-badge category">fitted category curve</span>';
     if (src === "blend") return '<span class="src-badge blend">50% curve + 50% category median</span>';
     return '<span class="src-badge global">global curve</span>';
   }
   function fact(k, v, cls) { return '<div class="fact"><span class="k">' + k + '</span><span class="v ' + (cls || "") + '">' + v + "</span></div>"; }
+  function curveClamped(a, b, tvl) {
+    if (tvl <= 0) return m.blend_weight;
+    var v = Math.exp(a + b * Math.log(tvl));
+    if (!isFinite(v)) return m.blend_weight;
+    return Math.min(m.curve_cap, Math.max(m.curve_floor, v));
+  }
+  function medianOf(list) {
+    if (!list.length) return null;
+    var s = list.slice().sort(function (a, b) { return a - b; });
+    var mid = Math.floor(s.length / 2);
+    return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  }
 
   /* ---------- header / meta ---------- */
   document.getElementById("meta-asof").textContent = "as of " + D.as_of;
   document.getElementById("meta-source").textContent = D.source;
   document.getElementById("meta-counts").textContent = D.kpis.protocols_total + " protocols · " + ROWS.length + " rows · " + D.watchlist_size + " watchlist";
-  document.getElementById("meta-model").textContent = D.model_version + " · fitted curves + launch odds + walk-forward holdout";
-  document.getElementById("foot-model").textContent = "Token Radar entry 2 — model " + D.model_version + " · implied = TVL × fitted multiple × growth × maturity × launch odds · single cross-section, a screening order not a price target";
+  document.getElementById("meta-model").textContent = D.model_version + " · shrunk size curves + category launch rates + two holdouts";
+  document.getElementById("foot-model").textContent = "Token Radar entry 3 — model " + D.model_version + " · implied = TVL × fitted multiple × growth × maturity × launch odds · single cross-section, a screening order not a price target";
 
   /* ---------- KPI strip ---------- */
   function kpiHtml() {
-    var k = D.kpis, wf = D.walk_forward;
+    var k = D.kpis, wf = D.walk_forward, g = D.global_fit;
     return '<div class="kpis">' +
       '<div class="kpi"><span class="kpi-k">Top implied</span><span class="kpi-v">' + usd(k.top_implied) + '</span><span class="kpi-s">' + esc(k.top_name) + " · rank 1</span></div>" +
-      '<div class="kpi"><span class="kpi-k">Median launch odds</span><span class="kpi-v">' + pct(k.median_odds) + '</span><span class="kpi-s">pre-token rows · upper bound</span></div>' +
-      '<div class="kpi"><span class="kpi-k">Global curve R²</span><span class="kpi-v">' + num(k.global_r2, 3) + '</span><span class="kpi-s">a ' + num(D.global_fit.a, 2) + " · b " + num(D.global_fit.b, 2) + " · n " + D.global_fit.n + "</span></div>" +
-      '<div class="kpi"><span class="kpi-k">Walk-forward</span><span class="kpi-v">MAE ' + num(wf.global.mae_log, 2) + '</span><span class="kpi-s">' + pct(wf.global.direction_hits, 0) + " direction hits · " + wf.test_n + " holdout comps</span></div>" +
       '<div class="kpi"><span class="kpi-k">Rows accounted</span><span class="kpi-v">' + k.rows_accounted + "/" + k.protocols_total + '</span><span class="kpi-s">' + D.pre_size + " pre-token + " + D.live_size + " live</span></div>" +
+      '<div class="kpi"><span class="kpi-k">Watchlist coverage</span><span class="kpi-v">' + pct(k.watchlist_coverage, 0) + '</span><span class="kpi-s">' + D.watchlist_size + "/" + D.watchlist_size + " slugs on the board</span></div>" +
+      '<div class="kpi"><span class="kpi-k">Model R²</span><span class="kpi-v">' + num(k.global_r2, 3) + '</span><span class="kpi-s">global log-log · a ' + num(g.a, 2) + " · b " + num(g.b, 2) + " · n " + g.n + "</span></div>" +
+      '<div class="kpi"><span class="kpi-k">Median fitted error</span><span class="kpi-v">' + pct(WFT.median_abs_mult_err, 1) + '</span><span class="kpi-s">time split · train R² ' + num(WFT.train_r2, 3) + " · test n " + WFT.test_n + "</span></div>" +
+      '<div class="kpi"><span class="kpi-k">Walk-forward MAE</span><span class="kpi-v">' + num(wf.global.mae_log, 2) + '</span><span class="kpi-s">age split · ' + pct(wf.global.direction_hits, 0) + " direction hits</span></div>" +
+      '<div class="kpi"><span class="kpi-k">Median launch odds</span><span class="kpi-v">' + pct(k.median_odds, 1) + '</span><span class="kpi-s">pre-token rows · rate × decay</span></div>' +
+      '<div class="kpi"><span class="kpi-k">Launch-rate prior</span><span class="kpi-v">' + pct(RATES.median, 1) + '</span><span class="kpi-s">table median · p75 ' + pct(RATES.p75, 1) + " · " + RATES.n + " categories</span></div>" +
       "</div>";
   }
 
   /* ---------- board ---------- */
   var state = { sort: "rank", dir: 1, q: "", cat: "All", watchOnly: false };
-  var SORTLABEL = { rank: "rank", implied: "implied value", tvl: "TVL", "7d": "7d change", age: "age", mult: "fitted multiple", odds: "launch odds" };
+  var SORTLABEL = { rank: "rank", category: "category", implied: "implied value", tvl: "TVL", "7d": "7d change", age: "age", mult: "fitted multiple", odds: "launch odds" };
   function sortVal(r, key) {
     switch (key) {
       case "tvl": return r.tvl_usd;
@@ -71,6 +92,7 @@
       case "age": return r.age_days;
       case "mult": return r.category_multiple;
       case "odds": return r.odds;
+      case "category": return r.category || "";
       default: return r.rank;
     }
   }
@@ -107,10 +129,36 @@
     h += '<td class="num">' + usd(r.tvl_usd) + "</td>";
     h += '<td class="num ' + chgCls(r.change_7d) + '">' + chgTxt(r.change_7d) + "</td>";
     h += '<td class="num">' + ageTxt(r.age_days) + "</td>";
-    h += live ? '<td class="num">—</td>' : '<td class="num mult-cell">' + num(r.category_multiple, 2) + " " + srcChip(r.multiple_source) + "</td>";
-    h += live ? '<td class="num">—</td>' : '<td class="num odds-cell">' + pct(r.odds, 1) + (r.odds_peer_n != null ? '<span class="odds-n">n=' + r.odds_peer_n + "</span>" : "") + "</td>";
+    h += live ? '<td class="num">—</td>' : '<td class="num mult-cell">' + num(r.category_multiple, 2) + " " + srcChip(r.multiple_source) + shrinkChip(r) + "</td>";
+    h += live ? '<td class="num">—</td>' : '<td class="num odds-cell">' + pct(r.odds, 1) + priorChip(r) + (r.odds_peer_n != null ? '<span class="odds-n">n=' + r.odds_peer_n + "</span>" : "") + "</td>";
     h += '<td class="num implied-cell">' + usd(r.implied_value_usd) + "</td>";
     return h + "</tr>";
+  }
+  function catSumHtml() {
+    var pre = ROWS.filter(function (r) { return r.token_status === "pre-token"; });
+    var byCat = {};
+    pre.forEach(function (r) {
+      var c = r.category || "(uncategorised)";
+      (byCat[c] = byCat[c] || []).push(r.implied_value_usd);
+    });
+    var rows = Object.keys(byCat).map(function (c) {
+      var v = byCat[c];
+      var t = RATEMAP[c];
+      return {
+        c: c, n: v.length,
+        med: medianOf(v),
+        tot: v.reduce(function (a, b) { return a + b; }, 0),
+        rate: t ? t.rate : null, rt: t ? t.total : null, rl: t ? t.live : null
+      };
+    }).sort(function (a, b) { return b.tot - a.tot; });
+    var h = '<div class="card catsum-card"><h3>Category roll-up — pre-token rows</h3>' +
+      '<table class="evidence"><thead><tr><th>category</th><th class="num">pre-token protocols</th><th class="num">median implied</th><th class="num">total implied</th><th class="num">tokenization (live/total)</th></tr></thead><tbody>';
+    rows.slice(0, 14).forEach(function (r) {
+      h += "<tr><td>" + esc(r.c) + '</td><td class="num">' + r.n + '</td><td class="num">' + usd(r.med) + '</td><td class="num">' + usd(r.tot) + '</td><td class="num">' + (r.rate != null ? pct(r.rate, 1) + " (" + r.rl + "/" + r.rt + ")" : "—") + "</td></tr>";
+    });
+    h += "</tbody></table>" +
+      '<p class="note">Top 14 of ' + rows.length + " categories by total implied. Tokenization is the snapshot's own share of the category's protocols that already hold a live token — the input the launch odds read from.</p></div>";
+    return h;
   }
   function renderBoard() {
     var rows = filtered();
@@ -126,12 +174,13 @@
       "</div>";
     h += chipHtml();
     h += '<table class="board"><thead><tr>' +
-      '<th data-k="rank"> #</th><th>Protocol</th><th>Category</th>' +
+      '<th data-k="rank"> #</th><th>Protocol</th><th data-k="category">Category</th>' +
       '<th class="num" data-k="tvl">TVL</th><th class="num" data-k="7d">7d</th><th class="num" data-k="age">Age</th>' +
       '<th class="num" data-k="mult">Multiple</th><th class="num" data-k="odds">Launch odds</th><th class="num" data-k="implied">Implied</th>' +
       "</tr></thead><tbody>" + rows.map(rowHtml).join("") + "</tbody></table>";
     h += '<p class="note">' + rows.length + " rows · sorted by " + SORTLABEL[state.sort] + (state.dir < 0 ? " (high → low)" : "") +
-      " · multiple source: C = fitted category curve, B = 50/50 blend, G = global curve · ★ = watchlist · LIVE rows rank at observed market cap</p>";
+      " · multiple source: C = fitted category curve, S = shrunk fit, B = 50/50 blend, G = global curve · H = high-launch-rate category · ★ = watchlist · LIVE rows rank at observed market cap</p>";
+    h += catSumHtml();
     return h;
   }
   function rerenderBoard(keepFocus) {
@@ -169,29 +218,91 @@
   }
 
   /* ---------- detail ---------- */
+  function chainStep(op, val, note, formula) {
+    var h = '<div class="chain-step"><div class="cs-head" role="button" tabindex="0" aria-expanded="false">' +
+      '<span class="cs-op">' + op + '</span><span class="cs-val">' + val + '</span>' +
+      (formula ? '<span class="cs-tw" aria-hidden="true">▸</span>' : "") +
+      '<span class="cs-note">' + note + "</span>";
+    if (formula) h += '<div class="cs-formula">' + formula + "</div>";
+    return h + "</div></div>";
+  }
+  function multipleFormula(r) {
+    var tvl = Math.round(r.tvl_usd).toLocaleString("en-US");
+    var g = D.global_fit, c = r.category ? D.categories[r.category] : null;
+    if (r.multiple_source === "category" && r.curve_shrink != null) {
+      var w = r.curve_shrink, gw = 1 - w;
+      var rawA = (r.curve_a - gw * g.a) / w, rawB = (r.curve_b - gw * g.b) / w;
+      return "raw category fit (n=" + r.category_comps + "): a = " + num(rawA, 4) + ", b = " + num(rawB, 4) +
+        "\nshrunk toward global, w = n/" + m.shrink_full_comps + " = " + num(w, 2) + ":  a = " + num(w, 2) + "·" + num(rawA, 4) + " + " + num(gw, 2) + "·" + num(g.a, 4) + " = " + num(r.curve_a, 4) +
+        "\nmultiple = exp(a + b·ln TVL) = exp(" + num(r.curve_a, 4) + " + " + num(r.curve_b, 4) + "·ln " + tvl + ") = " + num(r.category_multiple, 4);
+    }
+    if (r.multiple_source === "category") {
+      return "multiple = exp(a + b·ln TVL) = exp(" + num(r.curve_a, 4) + " + " + num(r.curve_b, 4) + "·ln " + tvl + ") = " + num(r.category_multiple, 4) + "  (fit n=" + r.category_comps + ", clamped " + m.curve_floor + "–" + m.curve_cap + ")";
+    }
+    if (r.multiple_source === "blend") {
+      var gv = curveClamped(g.a, g.b, r.tvl_usd);
+      var med = c ? c.median_multiple : null;
+      return "multiple = 0.5·exp(a_g + b_g·ln TVL) + 0.5·median(comps) = 0.5·" + num(gv, 4) + " + 0.5·" + num(med, 4) + " = " + num(r.category_multiple, 4) + "  (" + r.category_comps + " comps, clamped " + m.curve_floor + "–" + m.curve_cap + ")";
+    }
+    return "multiple = exp(a_g + b_g·ln TVL) = exp(" + num(g.a, 4) + " + " + num(g.b, 4) + "·ln " + tvl + ") = " + num(r.category_multiple, 4) + "  (no comps in category, clamped " + m.curve_floor + "–" + m.curve_cap + ")";
+  }
+  function oddsFormula(r) {
+    var t = r.category ? RATEMAP[r.category] : null;
+    var f = "rate_obs = live/total in " + esc(r.category || "category") + (t ? " = " + t.live + "/" + t.total + " = " + num(r.odds_rate_obs, 4) : " = " + num(r.odds_rate_obs, 4));
+    if (r.odds_prior === "high") {
+      var w = t ? t.total / (t.total + m.rate_shrink_protocols) : null;
+      f += "\ncategory at/above the table median (" + pct(RATES.median, 1) + ") → high-launch-rate: rate_eff = w·rate_obs + (1−w)·p75 = " + num(w, 3) + "·" + num(r.odds_rate_obs, 4) + " + " + num(1 - w, 3) + "·" + num(RATES.p75, 4) + " = " + num(r.odds_rate, 4) + (t ? "   (w = " + t.total + "/(" + t.total + " + " + m.rate_shrink_protocols + "))" : "");
+    } else {
+      f += "\nrate_eff = rate_obs = " + num(r.odds_rate, 4);
+    }
+    var decay = r.odds_rate ? r.odds / r.odds_rate : null;
+    f += "\nX = " + (r.age_days == null ? "no listing date → assumed " + m.unknown_age_days + "d" : r.age_days + "d") + ", decay = exp(−max(0, X − peer median)/" + m.odds_half_life_days + ") = " + num(decay, 4) +
+      "\nodds = clamp(" + num(r.odds_rate, 4) + " × " + num(decay, 4) + ", " + m.odds_floor + ", " + m.odds_cap + ") = " + num(r.odds, 4);
+    return f;
+  }
   function chainPre(r) {
+    var tvlTxt = Math.round(r.tvl_usd).toLocaleString("en-US");
+    var gPct = (r.growth_multiplier - 1) / m.growth_weight * 100;
     var steps = [
-      ["TVL", usdFull(r.tvl_usd), "on-chain value secured today"],
-      ["× fitted multiple", num(r.category_multiple, 4) + " " + srcChip(r.multiple_source), r.multiple_source + (r.curve_a != null ? " (fit a " + num(r.curve_a, 3) + ", b " + num(r.curve_b, 3) + ")" : "") + ", clamped " + m.curve_floor + "–" + m.curve_cap],
-      ["= base value", usdFull(r.base_value_usd), "TVL × fitted multiple"],
-      ["× growth", num(r.growth_multiplier, 3), "7d momentum " + chgTxt(r.change_7d) + ", clamped " + m.growth_floor + "…" + m.growth_cap + "% at " + (m.growth_weight * 100) + "% weight"],
-      ["× maturity", num(r.maturity_multiplier, 3), "age ramp " + m.maturity_floor + " → " + (m.maturity_floor + m.maturity_range) + " over " + m.maturity_days + "d"],
-      ["× launch odds", num(r.odds, 4), "peer-fraction upper bound × age decay · " + r.odds_source + " pool, n=" + r.odds_peer_n]
+      ["TVL", usdFull(r.tvl_usd), "on-chain value secured today", "tvl_usd = " + tvlTxt + " · change_7d = " + chgTxt(r.change_7d) + " (snapshot input)"],
+      ["× fitted multiple", num(r.category_multiple, 4) + " " + srcChip(r.multiple_source) + shrinkChip(r), r.multiple_source + (r.curve_a != null ? " · curve a " + num(r.curve_a, 3) + ", b " + num(r.curve_b, 3) : "") + " · clamped " + m.curve_floor + "–" + m.curve_cap, multipleFormula(r)],
+      ["= base value", usdFull(r.base_value_usd), "TVL × fitted multiple", "base = " + tvlTxt + " × " + num(r.category_multiple, 4) + " = " + Math.round(r.base_value_usd).toLocaleString("en-US")],
+      ["× growth", num(r.growth_multiplier, 4), "7d momentum " + chgTxt(r.change_7d) + ", clamped " + m.growth_floor + "…" + m.growth_cap + "% at " + (m.growth_weight * 100) + "% weight", "growth = 1 + clamp(change_7d, " + m.growth_floor + ", " + m.growth_cap + ") × " + m.growth_weight + " = 1 + " + num(gPct, 2) + "% × " + m.growth_weight + " = " + num(r.growth_multiplier, 4)],
+      ["× maturity", num(r.maturity_multiplier, 4), "age ramp " + m.maturity_floor + " → " + (m.maturity_floor + m.maturity_range) + " over " + m.maturity_days + "d", "maturity = " + m.maturity_floor + " + min(X, " + m.maturity_days + ")/" + m.maturity_days + " × " + m.maturity_range + " = " + m.maturity_floor + " + " + (r.age_days == null ? m.unknown_age_days : Math.min(r.age_days, m.maturity_days)) + "/" + m.maturity_days + " × " + m.maturity_range + " = " + num(r.maturity_multiplier, 4)],
+      ["× launch odds", pct(r.odds, 1) + " " + priorChip(r), "category launch rate × age decay · " + r.odds_source + " pool, n=" + r.odds_peer_n, oddsFormula(r)]
     ];
-    var h = '<div class="card"><h3>Implied value — five-step chain</h3><div class="chain-calc">';
+    var h = '<div class="card"><h3>Implied value — step chain</h3><p class="h-hint">click a step to open its formula with the numbers</p><div class="chain-calc">';
     steps.forEach(function (st, i) {
-      h += '<div class="chain-step"><span class="cs-op">' + st[0] + '</span><span class="cs-val">' + st[1] + '</span><span class="cs-note">' + st[2] + "</span></div>";
+      h += chainStep(st[0], st[1], st[2], st[3]);
       if (i < steps.length - 1) h += '<div class="cs-arrow">↓</div>';
     });
-    h += '<div class="cs-arrow">↓</div><div class="chain-step result"><span class="cs-op">Implied</span><span class="cs-val">' + usdFull(r.implied_value_usd) + '</span><span class="cs-note">rank ' + r.rank + " of " + ROWS.length + " on the board</span></div></div></div>";
-    return h;
+    h += '<div class="cs-arrow">↓</div>' +
+      chainStep("Implied", usdFull(r.implied_value_usd), "rank " + r.rank + " of " + ROWS.length + " on the board",
+        "implied = max(1, round(base × growth × maturity × odds)) = max(1, round(" + Math.round(r.base_value_usd).toLocaleString("en-US") + " × " + num(r.growth_multiplier, 4) + " × " + num(r.maturity_multiplier, 4) + " × " + num(r.odds, 4) + ")) = " + Math.round(r.implied_value_usd).toLocaleString("en-US"))
+      .replace('<div class="chain-step">', '<div class="chain-step result">').replace('<div class="cs-head"', '<div class="cs-head cs-readonly"');
+    return h + "</div></div>";
   }
   function chainLive(r) {
     var h = '<div class="card"><h3>Implied value — live token</h3><div class="chain-calc">' +
-      '<div class="chain-step"><span class="cs-op">Observed market cap</span><span class="cs-val">' + usdFull(r.mcap_usd) + '</span><span class="cs-note">the token is already issued — its value is observed, not fitted</span></div>' +
+      chainStep("Observed market cap", usdFull(r.mcap_usd), "the token is already issued — its value is observed, not fitted", null) +
       '<div class="cs-arrow">↓</div>' +
-      '<div class="chain-step result"><span class="cs-op">Implied</span><span class="cs-val">' + usdFull(r.implied_value_usd) + '</span><span class="cs-note">set equal to market cap so live and pre-token rows share one ranking</span></div></div></div>';
-    return h;
+      chainStep("Implied", usdFull(r.implied_value_usd), "set equal to market cap so live and pre-token rows share one ranking", null)
+      .replace('<div class="chain-step">', '<div class="chain-step result">').replace('<div class="cs-head"', '<div class="cs-head cs-readonly"');
+    return h + "</div></div>";
+  }
+  function bindChain() {
+    Array.prototype.forEach.call(main.querySelectorAll(".cs-head"), function (head) {
+      if (head.classList.contains("cs-readonly")) return;
+      var step = head.closest(".chain-step");
+      function toggle() {
+        step.classList.toggle("open");
+        head.setAttribute("aria-expanded", step.classList.contains("open") ? "true" : "false");
+      }
+      head.addEventListener("click", toggle);
+      head.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+      });
+    });
   }
   function farmCard(r) {
     var h = '<div class="card"><h3>' + (r.token_status === "live" ? "Position plan (live token)" : "Farm plan (pre-token)") + "</h3><div class='farm'>";
@@ -206,8 +317,8 @@
     var c = r.category ? D.categories[r.category] : null;
     var h = '<div class="card"><h3>Category evidence</h3><div class="src-badge-wrap">' + srcBadge(r.multiple_source) + "</div>";
     if (c) {
-      h += '<table class="evidence"><thead><tr><th>comps</th><th>a</th><th>b</th><th>R²</th><th>median</th><th>assigned</th></tr></thead><tbody><tr>' +
-        "<td>" + c.comps + "</td><td>" + num(c.a, 3) + "</td><td>" + num(c.b, 3) + "</td><td>" + num(c.r2, 3) + "</td><td>" + num(c.median_multiple, 3) + "</td><td>" + num(c.assigned_multiple, 3) + "</td></tr></tbody></table>";
+      h += '<table class="evidence"><thead><tr><th>comps</th><th>a</th><th>b</th><th>R²</th><th>shrink w</th><th>median</th><th>assigned</th><th>rate</th><th>rate eff</th></tr></thead><tbody><tr>' +
+        "<td>" + c.comps + "</td><td>" + num(c.a, 3) + "</td><td>" + num(c.b, 3) + "</td><td>" + num(c.r2, 3) + "</td><td>" + num(c.shrink_weight, 2) + "</td><td>" + num(c.median_multiple, 3) + "</td><td>" + num(c.assigned_multiple, 3) + "</td><td>" + pct(c.launch_rate, 1) + "</td><td>" + pct(c.launch_rate_eff, 1) + "</td></tr></tbody></table>";
       var ex = (c.examples || []).slice(0, 6);
       h += '<div class="comp-list"><div class="comp-head">comps · live token · TVL · market cap · multiple</div>';
       ex.forEach(function (e) {
@@ -218,7 +329,7 @@
     } else {
       h += '<p class="note">No live comps in ' + esc(r.category || "this category") + " — the global curve sets the multiple.</p>";
     }
-    h += '<p class="note">Global curve: a = ' + num(D.global_fit.a, 4) + ", b = " + num(D.global_fit.b, 4) + ", R² = " + num(D.global_fit.r2, 3) + " (n = " + D.global_fit.n + "). Assigned multiple is the curve value at this protocol's own TVL.</p></div>";
+    h += '<p class="note">Global curve: a = ' + num(D.global_fit.a, 4) + ", b = " + num(D.global_fit.b, 4) + ", R² = " + num(D.global_fit.r2, 3) + " (n = " + D.global_fit.n + "). Assigned multiple is the curve value at this protocol's own TVL; shrink w is — when the category's fit is pulled toward the global one, and rate is the category's own tokenization share.</p></div>";
     return h;
   }
   function oddsCard(r) {
@@ -226,12 +337,18 @@
     if (r.token_status === "live") {
       h += '<p class="note">Live token — odds measure pre-token launch timing, so they are not shown for issued rows.</p>';
     } else {
+      var t = r.category ? RATEMAP[r.category] : null;
       var ageLine = r.age_days == null ? "no listing date — age assumed " + m.unknown_age_days + "d" : "age " + r.age_days + "d (listed " + esc(r.listed_at) + ")";
-      h += '<p class="odds-big">' + pct(r.odds, 1) + "</p>";
+      h += '<p class="odds-big">' + pct(r.odds, 1) + priorChip(r) + "</p>";
+      if (r.odds_prior === "high") {
+        h += "<p>High-launch-rate category: the observed rate " + pct(r.odds_rate_obs, 1) + (t ? " (" + t.live + " of " + t.total + " protocols in " + esc(r.category) + " already launched)" : "") + " sits at or above the prior table's median (" + pct(RATES.median, 1) + "), so it is steadied toward the table's 75th percentile (" + pct(RATES.p75, 1) + ") — effective rate " + pct(r.odds_rate, 1) + ".</p>";
+      } else {
+        h += "<p>Category launch rate: " + pct(r.odds_rate, 1) + (t ? " — " + t.live + " of " + t.total + " protocols in " + esc(r.category) + " in the snapshot already hold a token" : "") + ".</p>";
+      }
       h += "<p>" + (r.odds_source === "category"
         ? "Peer pool: same category — " + r.odds_peer_n + " known-age live protocols."
-        : "Peer pool: global — " + r.odds_peer_n + " known-age live protocols (this category holds fewer than " + m.odds_min_peers + " known-age peers).") + "</p>";
-      h += '<p class="note">odds = share of the pool already launched at or before this protocol\'s age (' + ageLine + "), times exp(−max(0, X − " + D.odds_population.median_age + "d)/" + m.odds_half_life_days + "). Population: " + D.odds_population.known_age + " of " + D.odds_population.live_total + " live protocols carry a known listing age (median " + D.odds_population.median_age + "d). An upper bound from one cross-section — not a forecast of whether this protocol will tokenize.</p>";
+        : "Peer pool: global — " + r.odds_peer_n + " known-age live protocols (this category holds fewer than " + m.odds_min_peers + " known-age peers).") + " " + ageLine + ".</p>";
+      h += '<p class="note">odds = clamp(rate_eff × exp(−max(0, X − peer median)/' + m.odds_half_life_days + "), " + m.odds_floor + ", " + m.odds_cap + ") · population: " + D.odds_population.known_age + " of " + D.odds_population.live_total + " live protocols carry a known listing age (median " + D.odds_population.median_age + "d). The rate is the snapshot's own cross-section of the category — an estimate of how tokenized it is, not a forecast of whether this protocol will tokenize.</p>";
     }
     return h + "</div>";
   }
@@ -279,19 +396,23 @@
   /* ---------- methodology ---------- */
   function renderMethod() {
     var g = D.global_fit, wf = D.walk_forward, op = D.odds_population;
+    var shrunkCount = Object.keys(D.categories).filter(function (k) { return D.categories[k].shrink_weight != null; }).length;
     var h = '<div class="method-grid">';
-    h += '<div class="card"><h3>1 · Fitted size curve</h3>' +
+    h += '<div class="card"><h3>1 · Fitted size curve + size-tier prior</h3>' +
       '<div class="formula">log(mcap/TVL) = a + b·log(TVL) <span class="f-mut">ordinary least squares on live-token comps</span></div>' +
       "<p>Comps are live-token protocols that are neither CEX nor versioned, with market cap &gt; 0, TVL ≥ $" + (m.comp_min_tvl / 1e6).toFixed(0) + "M and mcap/TVL inside (0, " + m.comp_ratio_cap + "] — " + D.total_comps + " protocols in this snapshot. Categories with at least " + m.category_min_comps + " comps get their own curve, clamped to [" + m.curve_floor + ", " + m.curve_cap + "]; 1–2 comps blend " + (m.blend_weight * 100) + "% global curve with " + (m.blend_weight * 100) + "% category median; none falls back to the global curve. The multiple is evaluated at the protocol's own TVL.</p>" +
+      "<p>Size-tier prior: a category with fewer than " + m.shrink_full_comps + " comps has its (a, b) pulled toward the global fit with weight w = n/" + m.shrink_full_comps + " (0.6 at 3 comps, 0.8 at 4), so a three-point fit cannot drag the curve to the edge of the clamp. " + shrunkCount + " of " + Object.keys(D.categories).length + " categories are shrunk in this snapshot (board chip S).</p>" +
       "<p>Global fit: a = " + num(g.a, 4) + ", b = " + num(g.b, 4) + ", R² = " + num(g.r2, 3) + " (n = " + g.n + "). The negative slope — bigger protocols carry thinner mcap/TVL ratios — is the systematic part; R² stays low because the category premium is largely idiosyncratic, which is why every row shows its source chip and the evidence table below.</p></div>";
-    h += '<div class="card"><h3>2 · Launch odds</h3>' +
-      '<div class="formula">odds = clamp(peer_fraction × exp(−max(0, X − ' + "median_age)/" + m.odds_half_life_days + "), " + m.odds_floor + ", " + m.odds_cap + ") <span class='f-mut'>X = protocol age (assumed " + m.unknown_age_days + "d when unlisted)</span></div>" +
-      "<p>peer_fraction is the share of the peer pool that already launched a token at or before this protocol's age — the pool is the same category's known-age live protocols when it holds " + m.odds_min_peers + " or more, otherwise the whole pool (" + op.known_age + " of " + op.live_total + " live protocols, median age " + op.median_age + "d). The decay term lowers the odds for protocols already older than the pool median.</p>" +
-      '<p class="note">An upper bound from a single cross-section, not a causal estimate: it measures how tokenized the category is at a given age and says nothing about this protocol\'s own plans.</p></div>';
+    h += '<div class="card"><h3>2 · Launch odds — category rate × age decay</h3>' +
+      '<div class="formula">odds = clamp(rate_eff × exp(−max(0, X − peer median)/' + m.odds_half_life_days + "), " + m.odds_floor + ", " + m.odds_cap + ") <span class='f-mut'>X = protocol age (assumed " + m.unknown_age_days + "d when unlisted)</span></div>" +
+      "<p>rate_eff is the snapshot's own tokenization share of the category — live(C) / total(C) over every protocol the snapshot holds in C, the complement of the category's pre-token share. The more same-category peers that already launched, the higher this category's launch rate.</p>" +
+      "<p>Empirical prior: for the table of categories holding at least " + m.rate_min_protocols + " protocols, rates at or above the table median (" + pct(RATES.median, 1) + ") are high-launch-rate by the snapshot's own statistics; those categories blend the observed rate toward the table's 75th percentile (" + pct(RATES.p75, 1) + ") with weight w = total/(total + " + m.rate_shrink_protocols + "), so a small category's 2/3 is not mistaken for a big one's 59/75. Board chip H marks them.</p>" +
+      "<p>The decay term keeps the age read: protocols already older than their peer pool's median token age are discounted. The pool is the same category's known-age live protocols when it holds " + m.odds_min_peers + " or more, otherwise the whole pool (" + op.known_age + " of " + op.live_total + " live protocols, median age " + op.median_age + "d).</p>" +
+      '<p class="note">An estimate from a single cross-section, not a causal probability: it measures how tokenized the category is and says nothing about this protocol\'s own plans.</p></div>';
     h += '<div class="card"><h3>3 · Implied value & the board</h3>' +
       '<div class="formula">implied = TVL × multiple(TVL) × growth × maturity × odds</div>' +
-      "<p>Growth clamps the 7d TVL change to " + m.growth_floor + "…" + m.growth_cap + "% and applies it at " + (m.growth_weight * 100) + "% weight; maturity ramps " + m.maturity_floor + " → " + (m.maturity_floor + m.maturity_range) + " across " + m.maturity_days + " days. The board holds all " + D.pre_size + " pre-token protocols plus the top " + D.live_size + " live by market cap — " + ROWS.length + " rows, watchlist of " + D.watchlist_size + " always included. Live rows rank at observed market cap so both sets share one order; equal implied values step down by $1 so the rank stays strictly decreasing.</p></div>";
-    h += '<div class="card"><h3>4 · Walk-forward holdout</h3>' +
+      "<p>Growth clamps the 7d TVL change to " + m.growth_floor + "…" + m.growth_cap + "% and applies it at " + (m.growth_weight * 100) + "% weight; maturity ramps " + m.maturity_floor + " → " + (m.maturity_floor + m.maturity_range) + " across " + m.maturity_days + " days. The board holds all " + D.pre_size + " pre-token protocols plus the top " + D.live_size + " live by market cap — " + ROWS.length + " rows, watchlist of " + D.watchlist_size + " always included (coverage " + pct(D.kpis.watchlist_coverage, 0) + "). Live rows rank at observed market cap so both sets share one order; equal implied values step down by $1 so the rank stays strictly decreasing.</p></div>";
+    h += '<div class="card"><h3>4 · Walk-forward holdout — age split</h3>' +
       "<p>Comps with a known age (n = " + wf.comps_aged + " of " + wf.comps_total + ") are split by age: the older half fits, the newer half tests — the newer protocols' multiples were unknown while the older ones already existed, so this approximates predicting the future from the past.</p>" +
       '<table class="evidence"><thead><tr><th>model</th><th>MAE (log ratio)</th><th>direction hits</th><th>test n</th></tr></thead><tbody>' +
       "<tr><td>category curves (fit half)</td><td>" + num(wf.category.mae_log, 3) + "</td><td>" + pct(wf.category.direction_hits, 1) + "</td><td>" + wf.category.n + "</td></tr>" +
@@ -299,17 +420,29 @@
       "</tbody></table>" +
       "<p>Fit half: " + wf.fit_n + " comps, ages " + wf.fit_age_range[0] + "–" + wf.fit_age_range[1] + "d. Test half: " + wf.test_n + " comps, ages " + wf.test_age_range[0] + "–" + wf.test_age_range[1] + "d. Direction = prediction and actual on the same side of the fit-half median ratio (" + num(wf.median_ratio_fit, 3) + ").</p>" +
       '<p class="note">MAE in log space is ~' + num(wf.global.mae_log, 1) + " — a big absolute error in multiples — but near " + pct(wf.global.direction_hits, 0) + " direction hits is what a ranking product needs: most holdout protocols land on the right side of the median.</p></div>";
-    h += '<div class="card full"><h3>5 · Category evidence</h3><table class="evidence wide"><thead><tr><th>category</th><th>comps</th><th>a</th><th>b</th><th>R²</th><th>median multiple</th><th>assigned multiple</th><th>source</th></tr></thead><tbody>';
+    h += '<div class="card"><h3>5 · Walk-forward holdout — time split</h3>' +
+      '<div class="formula">train = earliest ' + WFT.train_n + ' of ' + WFT.comps_total + ' listed comps · test = the rest <span class="f-mut">split by listed_at, not by age</span></div>' +
+      "<p>Comps carrying a listing date are cut on time: the earliest quarter (" + WFT.train_n + ", listed " + WFT.train_range[0] + " – " + WFT.train_range[1] + ") trains a global log-log curve — a = " + num(WFT.train_a, 4) + ", b = " + num(WFT.train_b, 4) + ", train R² = " + num(WFT.train_r2, 3) + " — and the later " + WFT.test_n + " (listed " + WFT.test_range[0] + " – " + WFT.test_range[1] + ") test it, protocols that had not listed when the train window closed.</p>" +
+      "<p>Median absolute multiple error on the test set: " + pct(WFT.median_abs_mult_err, 1) + " — the typical miss when the curve learned from the oldest quarter is applied to the rest. With the age split beside it, the reader sees the honest size of the error from two different cuts of the same data.</p></div>";
+    h += '<div class="card"><h3>6 · Empirical launch-rate prior</h3>' +
+      "<p>Every category holding at least " + RATES.min_protocols + " protocols contributes one row: its tokenization rate, live/total, computed from the snapshot on every run. The median (" + pct(RATES.median, 1) + ") and the 75th percentile (" + pct(RATES.p75, 1) + ") of those " + RATES.n + " rates are the table's priors; no category name is hard-coded — a future snapshot re-derives the whole table.</p>" +
+      '<table class="evidence"><thead><tr><th>category</th><th class="num">total</th><th class="num">live</th><th class="num">rate</th><th>prior</th></tr></thead><tbody>' +
+      RATES.table.slice(0, 12).map(function (t) {
+        return "<tr><td>" + esc(t.name) + '</td><td class="num">' + t.total + '</td><td class="num">' + t.live + '</td><td class="num">' + pct(t.rate, 1) + '</td><td>' + (t.rate >= RATES.median ? 'high · ' + pct(RATES.p75, 1) : "—") + "</td></tr>";
+      }).join("") +
+      '</tbody></table><p class="note">Top 12 of ' + RATES.n + " by rate; rows at or above the table median get the high-launch-rate prior in the odds.</p></div>";
+    h += '<div class="card full"><h3>7 · Category evidence</h3><table class="evidence wide"><thead><tr><th>category</th><th>comps</th><th>a</th><th>b</th><th>R²</th><th>shrink w</th><th>median multiple</th><th>assigned multiple</th><th>launch rate</th><th>source</th></tr></thead><tbody>';
     Object.keys(D.categories).sort().forEach(function (name) {
       var c = D.categories[name];
-      h += "<tr><td>" + esc(name) + "</td><td>" + c.comps + "</td><td>" + num(c.a, 3) + "</td><td>" + num(c.b, 3) + "</td><td>" + num(c.r2, 3) + "</td><td>" + num(c.median_multiple, 3) + "</td><td>" + num(c.assigned_multiple, 3) + "</td><td>" + srcBadge(c.source) + "</td></tr>";
+      h += "<tr><td>" + esc(name) + "</td><td>" + c.comps + "</td><td>" + num(c.a, 3) + "</td><td>" + num(c.b, 3) + "</td><td>" + num(c.r2, 3) + "</td><td>" + num(c.shrink_weight, 2) + "</td><td>" + num(c.median_multiple, 3) + "</td><td>" + num(c.assigned_multiple, 3) + "</td><td>" + pct(c.launch_rate_eff, 1) + "</td><td>" + srcBadge(c.source) + "</td></tr>";
     });
-    h += "</tbody></table><p class='note'>a, b, R² show — when a category has fewer than 2 comps or a degenerate fit. Assigned multiple = curve (or blend) value at the category median comp TVL.</p></div>";
-    h += '<div class="card full"><h3>6 · Constants</h3><table class="const-table">';
+    h += "</tbody></table><p class='note'>a, b, R² show — when a category has fewer than 2 comps or a degenerate fit; shrink w shows the size-tier prior's weight; launch rate is the effective rate the odds read. Assigned multiple = curve (or blend) value at the category median comp TVL.</p></div>";
+    h += '<div class="card full"><h3>8 · Constants</h3><table class="const-table">';
     [
       ["comp_min_tvl", usd(m.comp_min_tvl), "minimum comp TVL"],
       ["comp_ratio_cap", m.comp_ratio_cap, "maximum comp mcap/TVL ratio"],
       ["category_min_comps", m.category_min_comps, "comps needed for a fitted category curve"],
+      ["shrink_full_comps", m.shrink_full_comps, "comps at which a category fit stops being shrunk (size-tier prior)"],
       ["blend_weight", m.blend_weight, "global-curve share of the 1–2 comp blend"],
       ["curve_floor", m.curve_floor, "clamped multiple floor"],
       ["curve_cap", m.curve_cap, "clamped multiple ceiling"],
@@ -323,12 +456,14 @@
       ["odds_floor", m.odds_floor, "odds clamp floor"],
       ["odds_cap", m.odds_cap, "odds clamp ceiling"],
       ["odds_min_peers", m.odds_min_peers, "known-age peers needed for a category odds pool"],
-      ["odds_half_life_days", m.odds_half_life_days, "age-decay window (days)"]
+      ["odds_half_life_days", m.odds_half_life_days, "age-decay window (days)"],
+      ["rate_min_protocols", m.rate_min_protocols, "protocols needed for a category in the launch-rate table"],
+      ["rate_shrink_protocols", m.rate_shrink_protocols, "shrinkage constant of the high-rate prior (total/(total+k))"]
     ].forEach(function (row) { h += "<tr><td>" + row[0] + '</td><td class="num">' + row[1] + "</td><td>" + row[2] + "</td></tr>"; });
     h += "</table></div>";
-    h += '<div class="card full"><h3>7 · Limitations</h3><ul class="note-list">' +
-      "<li>Single cross-section (" + D.as_of + "): no panel over time — odds are an upper bound and the walk-forward is an age proxy, not true point-in-time data.</li>" +
-      "<li>Low R² means most of the multiple is protocol-specific; the fitted part is the size effect only.</li>" +
+    h += '<div class="card full"><h3>9 · Limitations</h3><ul class="note-list">' +
+      "<li>Single cross-section (" + D.as_of + "): the launch rate is how tokenized each category is in this snapshot, not a causal probability for one protocol; the walk-forwards are age and listing-date proxies, not true point-in-time data.</li>" +
+      "<li>Low R² means most of the multiple is protocol-specific; the fitted part is the size effect only, and the shrinkage keeps small categories honest but cannot create signal that is not there.</li>" +
       "<li>Comps exclude CEX and versioned names; thin categories fall back to blend or global curves.</li>" +
       "<li>TVL and the 7d change come from one source as of the snapshot; a stale TVL moves implied directly.</li>" +
       "<li>Implied is a screening order for farm capital, not a price target.</li>" +
@@ -355,7 +490,7 @@
       });
     }
     else if (view === "method") main.innerHTML = renderMethod();
-    else main.innerHTML = renderDetail(slug);
+    else { main.innerHTML = renderDetail(slug); bindChain(); }
   }
   window.addEventListener("hashchange", route);
   route();
