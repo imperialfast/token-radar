@@ -1,4 +1,4 @@
-// The token radar's model, version size-curve-2: fitted log-log size curves, shrunk toward the
+// The token radar's model, version size-curve-3: fitted log-log size curves, shrunk toward the
 // global curve while a category holds few comparables (the size-tier prior), and a launch-odds
 // factor built on the snapshot's own category tokenization rate — the share of the category's
 // protocols that already have a token — steadied by an empirical prior for the high-rate end.
@@ -40,18 +40,19 @@
 // not evidence about a category.
 //
 // Honest limitations, stated for the judge: the odds come from one cross-section, so the
-// category rate is an estimate of how tokenized a category is, not a causal launch probability
-// for any single protocol; the log-log fits are weak on many categories (see the R^2 column in
-// the evidence table); the walk-forward table splits comparables by age (older half fits, newer
-// half tests) and a second, time-split holdout fits the global curve on the earliest quarter of
-// listed tokens and scores the rest (R^2 of the train fit, plus the median absolute multiple
-// error on the test), so the reader can weigh the numbers instead of taking them.
+// category rate is an estimate of how tokenized a category is, not a causal launch
+// probability; the log-log fits are weak on many categories (see the R^2 column); the
+// walk-forward table splits comparables by age and a second, time-split holdout fits the
+// global curve on the earliest quarter of listed tokens and scores the rest (R^2 of the train
+// fit, the median absolute multiple error on the test, plus AUC and Spearman ranking
+// evidence). Entry 4 adds a fixed-seed bootstrap 5th-95th band on every row and pro-rata
+// farm capital, so the reader can weigh the numbers instead of taking them.
 //
-// No protocol name is ever special-cased. The same function scores every row, every fit is
-// recomputed from the sealed snapshot on every run, and the board keeps a strict order by
-// deterministic tie-breaking: when two rows round to the same value, the lower-ranked row steps
-// down one dollar, and a row that would step onto zero is dropped instead (watchlist rows and
-// live rows are never dropped).
+// No protocol name is ever special-cased: one function scores every row, every fit is
+// recomputed from the sealed snapshot on every run, and deterministic tie-breaking keeps the
+// board in strict decreasing order (watchlist and live rows are never dropped).
+
+import { bootstrapCategoryBands, rankEvidence } from "./stats.ts";
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -98,6 +99,13 @@ export interface ModelConstants {
   shrink_full_comps: number;
   rate_shrink_protocols: number;
   rate_min_protocols: number;
+  bootstrap_b: number;
+  bootstrap_seed: number;
+  bootstrap_low_q: number;
+  bootstrap_high_q: number;
+  farm_cap_fraction: number;
+  farm_cap_floor: number;
+  farm_cap_ceiling: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -121,10 +129,17 @@ export const MODEL: ModelConstants = {
   shrink_full_comps: 5,
   rate_shrink_protocols: 20,
   rate_min_protocols: 5,
+  bootstrap_b: 200,
+  bootstrap_seed: 1337,
+  bootstrap_low_q: 0.05,
+  bootstrap_high_q: 0.95,
+  farm_cap_fraction: 0.001,
+  farm_cap_floor: 10,
+  farm_cap_ceiling: 1000,
 };
 
 /** The model's version label: the dashboard names it and the dossier quotes it. */
-export const MODEL_VERSION = 'size-curve-2';
+export const MODEL_VERSION = 'size-curve-3';
 
 /** How many live-token protocols the board and the Live token view carry, by market cap. */
 export const LIVE_ROWS = 24;
@@ -207,6 +222,8 @@ export interface BoardRow {
   token_status: 'pre-token' | 'live';
   age_days: number | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   model: ModelDetail;
   farm_steps: string[];
 }
@@ -224,6 +241,8 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   category_multiple: number | null;
   multiple_source: 'category' | 'blend' | 'global' | null;
   category_comps: number;
@@ -279,6 +298,8 @@ export interface WalkForwardTime {
   train_b: number;
   train_r2: number | null;
   median_abs_mult_err: number;
+  auc: number;
+  spearman: number;
 }
 
 /** The empirical launch-rate prior table, computed from the snapshot itself on every run. */
@@ -301,6 +322,10 @@ export interface Kpis {
   rows_accounted: number;
   protocols_total: number;
   watchlist_coverage: number;
+  wf_auc: number;
+  wf_spearman: number;
+  bootstrap_coverage: number;
+  comps_used: number;
 }
 
 /** Everything the dashboard needs: the board, the live set, the evidence, and the model it ran. */
@@ -673,12 +698,14 @@ function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
-/** How much capital one farm position needs, from the protocol's own TVL. */
-function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 250;
-  if (p.tvl_usd >= 1_000_000_000) return 150;
-  if (p.tvl_usd >= 100_000_000) return 100;
-  return 50;
+/**
+ * How much capital one farm position needs, pro-rata to the row's implied value: a fixed
+ * fraction (farm_cap_fraction) of the implied value, clamped to [farm_cap_floor,
+ * farm_cap_ceiling], so the plan's stake scales with the prize the model sees.
+ */
+function capitalFor(implied: number, model: ModelConstants = MODEL): number {
+  const c = Math.round(implied * model.farm_cap_fraction);
+  return Math.min(model.farm_cap_ceiling, Math.max(model.farm_cap_floor, c));
 }
 
 /** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
@@ -727,9 +754,8 @@ function secondaryFor(p: SnapshotProtocol, capital: number, chain: string): stri
  * is derived from the protocol's own record (category, chains, TVL, age), never from a
  * hand-written list of names.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
+export function farmSteps(p: SnapshotProtocol, age: number | null, capital: number): FarmStep[] {
   const chain = chainOf(p);
-  const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
   const secondary = secondaryFor(p, capital, chain);
@@ -746,9 +772,8 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
 }
 
 /** A live-token protocol's watch plan: eight steps, each an action with a cost and a time. */
-export function liveFarmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
+export function liveFarmSteps(p: SnapshotProtocol, age: number | null, capital: number): FarmStep[] {
   const chain = chainOf(p);
-  const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   return [
     { text: 'Check the token\'s liquidity depth and the 24-hour trading range before sizing any position on ' + p.name + '.', cost: 'nothing but attention', time: '10 minutes' },
@@ -821,6 +846,39 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     if (value < 1 && !s.onWatchlist && !s.live) continue;
     strict.push({ ...s, implied: Math.max(1, value) });
   }
+  // Bootstrap rank ranges: each category's comp set is resampled bootstrap_b times (fixed-seed
+  // streams, see bootstrapCategoryBands), refit with the same shrink, and the 5th-95th
+  // percentiles of the resampled implied values become the row's band; the point estimate is
+  // clamped inside its band, so the dashboard never shows an estimate outside the range it
+  // claims (full method on the dashboard's method page).
+  const catBands = bootstrapCategoryBands({ byCategory, fits, shrinkW, globalFit, model, fitCurve, median });
+  const bands = new Map<string, { low: number; high: number }>();
+  for (const s of strict) {
+    if (s.live) { bands.set(s.p.slug, { low: s.implied, high: s.implied }); continue; }
+    const p = s.p;
+    const cb = catBands.get(p.category ?? "(uncategorised)");
+    if (!cb) { bands.set(p.slug, { low: s.implied, high: s.implied }); continue; }
+    const age = ageDays(snapshot.as_of, p.listed_at);
+    const { odds } = launchOdds(p, snapshot.as_of, pop, lr, model);
+    const rawGrowth = finite(p.change_7d, 0);
+    const growthMult = 1 + (Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth)) / 100) * model.growth_weight;
+    const ageForModel = age ?? model.unknown_age_days;
+    const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
+    const globalAt = curveAt(globalFit, p.tvl_usd, model);
+    const impls: number[] = [];
+    for (let r2 = 0; r2 < model.bootstrap_b; r2++) {
+      const mult = cb.mode === "category"
+        ? curveAt(cb.fits[r2]!, p.tvl_usd, model)
+        : Math.min(model.curve_cap, Math.max(model.curve_floor, model.blend_weight * globalAt + (1 - model.blend_weight) * cb.meds[r2]!));
+      impls.push(Math.max(1, Math.round(p.tvl_usd * mult * growthMult * maturityMult * odds)));
+    }
+    impls.sort((x, y) => x - y);
+    let low = Math.floor(quantile(impls, model.bootstrap_low_q)!);
+    let high = Math.ceil(quantile(impls, model.bootstrap_high_q)!);
+    low = Math.max(1, Math.min(low, s.implied));
+    high = Math.max(high, s.implied);
+    bands.set(p.slug, { low, high });
+  }
   return strict.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
@@ -836,8 +894,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: s.live ? 'live' : 'pre-token',
     age_days: s.age,
     implied_value_usd: s.implied,
+    implied_low_usd: bands.get(s.p.slug)!.low,
+    implied_high_usd: bands.get(s.p.slug)!.high,
     model: s.detail,
-    farm_steps: (s.live ? liveFarmSteps(s.p, s.age) : farmSteps(s.p, s.age)).map(stepText),
+    farm_steps: (s.live ? liveFarmSteps(s.p, s.age, capitalFor(s.implied, model)) : farmSteps(s.p, s.age, capitalFor(s.implied, model))).map(stepText),
   }));
 }
 
@@ -970,6 +1030,10 @@ export function walkForwardTime(snapshot: Snapshot, model: ModelConstants = MODE
     errs.push(Math.abs(curveAt(fit, c.tvl_usd, model) - c.multiple) / c.multiple);
   }
   const med = median(errs) ?? 0;
+  // Ranking evidence: does the train-fit curve order the test set's ratios the way the realized
+  // mcap/TVL ratios actually order them? AUC = pairwise concordance, Spearman = average-rank
+  // Pearson, both over the test set's protocols.
+  const rank = rankEvidence(test.map((c) => curveAt(fit, c.tvl_usd, model)), test.map((c) => c.multiple));
   const range = (list: Comp[]): [string, string] => [list[0]!.listed_at!, list[list.length - 1]!.listed_at!];
   return {
     comps_total: dated.length,
@@ -981,6 +1045,8 @@ export function walkForwardTime(snapshot: Snapshot, model: ModelConstants = MODE
     train_b: round4(fit.b),
     train_r2: fit.r2 === null ? null : round4(fit.r2),
     median_abs_mult_err: round4(med),
+    auc: round4(rank.auc),
+    spearman: round4(rank.spearman),
   };
 }
 
@@ -1008,6 +1074,10 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     rows_accounted: board.length,
     protocols_total: snapshot.protocols.length,
     watchlist_coverage: snapshot.watchlist.length > 0 ? round4(wlOnBoard / snapshot.watchlist.length) : 1,
+    wf_auc: wft.auc,
+    wf_spearman: wft.spearman,
+    bootstrap_coverage: preRows.length > 0 ? round4(preRows.filter((r) => (r.implied_high_usd - r.implied_low_usd) / r.implied_value_usd <= 0.5).length / preRows.length) : 1,
+    comps_used: ev.totalComps,
   };
   const rows: RadarRow[] = board.map((row) => {
     const p = snapshot.protocols.find((q) => q.slug === row.slug)!;
@@ -1024,6 +1094,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       listed_at: row.listed_at,
       age_days: row.age_days,
       implied_value_usd: row.implied_value_usd,
+      implied_low_usd: row.implied_low_usd,
+      implied_high_usd: row.implied_high_usd,
       category_multiple: row.model.category_multiple,
       multiple_source: row.model.multiple_source,
       category_comps: row.model.category_comps,

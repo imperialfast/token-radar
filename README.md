@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/imperialfast/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/imperialfast/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Token Radar ranks pre-token DeFi protocols by the implied value of a token launch. Each protocol's TVL is anchored to the median market-cap / TVL multiple of its live-token peers in the same category (from the same sealed snapshot), then adjusted for 7-day TVL momentum and time alive. The dashboard is a static page with no network: a sortable board, per-protocol derivations with comparable evidence, and a concrete farm plan for every protocol.
+Token Radar ranks pre-token DeFi protocols by the implied value of a token launch. Each protocol's TVL is anchored to a shrunken log-log size curve fitted on its live-token peers in the same category (from the same sealed snapshot), then adjusted for 7-day TVL momentum, time alive, and the category's empirical launch rate. Every row carries a fixed-seed bootstrap 5–95% band on the implied value, and the time-split walk-forward holdout publishes its ranking evidence (AUC, Spearman, median multiple error). The dashboard is a static page with no network: an evidence board, a sortable table with CI bands, per-protocol derivations with comparable evidence, and a concrete pro-rata farm plan for every protocol.
 
 ## Run it
 
